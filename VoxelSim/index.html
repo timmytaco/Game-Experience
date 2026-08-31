@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Voxel D&D Grid Combat Simulator</title>
+    <link rel="stylesheet" href="index.css">
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
+    <!-- Three.js CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+    <div class="app-container">
+        <!-- Main 3D Voxel Viewport -->
+        <div class="viewport-section">
+            <div class="viewport-header">
+                <h1>🎮 3D Voxel Combat Arena</h1>
+                <div class="mode-indicator" id="modeIndicator">Grid Mode: All</div>
+            </div>
+            
+            <div class="canvas-wrapper">
+                <div id="canvas3d"></div>
+                
+                <!-- Overhead Diegetic HUD Overlay (Floats over player) -->
+                <div id="overheadHud" class="hud-overlay">
+                    <div class="hud-title" id="hudTitle">Rune Sequence</div>
+                    <div class="hud-content" id="hudContent">Type: Q E E Q</div>
+                    <div class="hud-sub" id="hudSub">Errors: 0</div>
+                </div>
+
+                <!-- Osu Target Clicker Overlay (Floats over monster) -->
+                <div id="osuOverlay" class="osu-overlay">
+                    <!-- Spot items will spawn here dynamically -->
+                </div>
+            </div>
+
+            <div class="viewport-footer">
+                <span class="key-tag">G</span> Cycle Grid Visibility Mode &nbsp;&nbsp;|&nbsp;&nbsp; 
+                <span class="key-tag">SPACE</span> Test active timing / select QTEs
+            </div>
+        </div>
+
+        <!-- Glassmorphism Sidebar Dashboard -->
+        <div class="sidebar-section">
+            <div class="glass-panel">
+                <h2>⚡ Combat Control Panel</h2>
+                
+                <!-- Action selectors -->
+                <div class="control-group">
+                    <label>Choose Combat Action:</label>
+                    <div class="button-row">
+                        <button class="action-btn active" onclick="selectAction('Strike')">⚔️ Strike</button>
+                        <button class="action-btn" onclick="selectAction('Spell')">🪄 Spell</button>
+                        <button class="action-btn" onclick="selectAction('Taunt')">🗣️ Taunt</button>
+                        <button class="action-btn" onclick="selectAction('Buff')">🛡️ Buff</button>
+                    </div>
+                </div>
+
+                <!-- Spell Blast Shape Selector -->
+                <div class="control-group" id="spellShapeGroup" style="display: none;">
+                    <label>Select Blast Shape:</label>
+                    <div class="toolbar" id="spellToolbar">
+                        <button class="tool-btn active" onclick="selectSpellShape(0)">Sphere</button>
+                        <button class="tool-btn" onclick="selectSpellShape(1)">Cone</button>
+                        <button class="tool-btn" onclick="selectSpellShape(2)">Line</button>
+                        <button class="tool-btn" onclick="selectSpellShape(3)">Zig-Zag</button>
+                    </div>
+                </div>
+
+                <!-- Grid visibility mode -->
+                <div class="control-group">
+                    <label>Tactical Grid Mode:</label>
+                    <div class="toolbar">
+                        <button class="tool-btn active" id="gridAllBtn" onclick="setGridMode('All')">All</button>
+                        <button class="tool-btn" id="gridInteractBtn" onclick="setGridMode('InteractionOnly')">Interact-Only</button>
+                        <button class="tool-btn" id="gridNoneBtn" onclick="setGridMode('None')">None</button>
+                    </div>
+                </div>
+
+                <!-- Description & Tactical Multi-Layer Slices (Sword & Staff style) -->
+                <div class="desc-panel">
+                    <h3>📖 Action Description & Path Details</h3>
+                    <p id="actionDesc">Physical slash targeting a single adjacent cube.</p>
+                    
+                    <div class="grid-previews-container">
+                        <div class="preview-box">
+                            <div class="box-title">GROUND LAYER (Y=0)</div>
+                            <pre id="groundGrid">  [.] [.] [M] [.] [.]
+  [.] [.] [■] [.] [.]
+  [.] [.] [P] [.] [.]
+  [.] [.] [.] [.] [.]
+  [.] [.] [.] [.] [.]</pre>
+                        </div>
+                        <div class="preview-box">
+                            <div class="box-title">ELEVATED LAYER (Y=+1)</div>
+                            <pre id="elevatedGrid">  [.] [.] [.] [.] [.]
+  [.] [.] [.] [.] [.]
+  [.] [.] [.] [.] [.]
+  [.] [.] [.] [.] [.]
+  [.] [.] [.] [.] [.]</pre>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- QTE Launch Controls -->
+                <div class="control-group">
+                    <label>Execute Minigames QTE:</label>
+                    <div class="qte-launchers" id="qteLaunchers">
+                        <!-- Buttons to trigger QTEs directly -->
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="sim.js"></script>
+</body>
+</html>

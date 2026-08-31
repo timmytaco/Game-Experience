@@ -1,0 +1,328 @@
+/* Voxel Simulator Style Sheet */
+
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+body {
+    background-color: #0b0d19;
+    color: #e2e8f0;
+    font-family: 'Outfit', sans-serif;
+    overflow: hidden;
+    height: 100vh;
+}
+
+.app-container {
+    display: flex;
+    flex-direction: row;
+    height: 100vh;
+    width: 100vw;
+}
+
+/* 3D Viewport Section */
+.viewport-section {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    border-right: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.viewport-header {
+    padding: 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: linear-gradient(180deg, rgba(11, 13, 25, 0.8) 0%, rgba(11, 13, 25, 0) 100%);
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 10;
+}
+
+.viewport-header h1 {
+    font-size: 22px;
+    font-weight: 800;
+    text-shadow: 0 0 10px rgba(0, 255, 234, 0.5);
+    background: linear-gradient(90deg, #00ffea, #00ff66);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+}
+
+.mode-indicator {
+    padding: 6px 12px;
+    background: rgba(0, 255, 234, 0.15);
+    border: 1px solid #00ffea;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #00ffea;
+    box-shadow: 0 0 10px rgba(0, 255, 234, 0.2);
+}
+
+.canvas-wrapper {
+    flex: 1;
+    position: relative;
+    outline: none;
+}
+
+#canvas3d {
+    width: 100%;
+    height: 100%;
+}
+
+.viewport-footer {
+    padding: 15px;
+    text-align: center;
+    font-size: 12px;
+    color: #64748b;
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: linear-gradient(0deg, rgba(11, 13, 25, 0.8) 0%, rgba(11, 13, 25, 0) 100%);
+}
+
+.key-tag {
+    background: rgba(255, 255, 255, 0.1);
+    color: #e2e8f0;
+    padding: 2px 6px;
+    border-radius: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    font-weight: 600;
+}
+
+/* Floating Overhead HUD (Floats over player) */
+.hud-overlay {
+    position: absolute;
+    width: 220px;
+    background: rgba(11, 13, 25, 0.85);
+    backdrop-filter: blur(8px);
+    border: 2px solid #00ffea;
+    border-radius: 8px;
+    padding: 12px;
+    display: none; /* Shown dynamically */
+    pointer-events: none;
+    box-shadow: 0 0 15px rgba(0, 255, 234, 0.3);
+    z-index: 50;
+}
+
+.hud-title {
+    font-size: 13px;
+    font-weight: 800;
+    color: #00ffea;
+    text-transform: uppercase;
+    margin-bottom: 6px;
+}
+
+.hud-content {
+    font-size: 15px;
+    font-weight: 600;
+    color: #ffffff;
+    margin-bottom: 4px;
+}
+
+.hud-sub {
+    font-size: 11px;
+    color: #ff9d00;
+}
+
+/* Osu Weak Spots Overlay (Monster weak spots clicker) */
+.osu-overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 45;
+}
+
+.osu-circle-node {
+    position: absolute;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: rgba(0, 255, 102, 0.2);
+    border: 2px solid #00ff66;
+    pointer-events: auto;
+    cursor: pointer;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    font-weight: bold;
+    color: #ffffff;
+    box-shadow: 0 0 10px rgba(0, 255, 102, 0.3);
+}
+
+.osu-approach-ring {
+    position: absolute;
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    border: 2px solid #00ffea;
+    pointer-events: none;
+    transform: translate(-16px, -16px); /* Centers around node */
+}
+
+/* Sidebar Dashboard Section */
+.sidebar-section {
+    width: 420px;
+    background: #0f1225;
+    padding: 20px;
+    overflow-y: auto;
+}
+
+.glass-panel {
+    background: rgba(255, 255, 255, 0.02);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.05);
+    border-radius: 16px;
+    padding: 20px;
+    box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+
+.glass-panel h2 {
+    font-size: 20px;
+    font-weight: 800;
+    color: #ffffff;
+    margin-bottom: 5px;
+}
+
+.control-group {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.control-group label {
+    font-size: 12px;
+    text-transform: uppercase;
+    color: #64748b;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+}
+
+.button-row {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+}
+
+.action-btn, .tool-btn {
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: #94a3b8;
+    padding: 10px;
+    border-radius: 8px;
+    font-family: inherit;
+    font-weight: 600;
+    font-size: 13px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.action-btn:hover, .tool-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: #ffffff;
+}
+
+.action-btn.active, .tool-btn.active {
+    background: rgba(0, 255, 234, 0.15);
+    border: 1px solid #00ffea;
+    color: #00ffea;
+    box-shadow: 0 0 10px rgba(0, 255, 234, 0.1);
+}
+
+.toolbar {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+}
+
+/* Description Panel */
+.desc-panel {
+    background: rgba(11, 13, 25, 0.5);
+    border: 1px solid rgba(255, 255, 255, 0.05);
+    border-radius: 12px;
+    padding: 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.desc-panel h3 {
+    font-size: 14px;
+    font-weight: 600;
+    color: #e2e8f0;
+}
+
+.desc-panel p {
+    font-size: 13px;
+    color: #94a3b8;
+    line-height: 1.5;
+}
+
+/* Side-by-Side ASCII Grid Previews */
+.grid-previews-container {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+}
+
+.preview-box {
+    background: #070913;
+    border: 1px solid rgba(255, 255, 255, 0.05);
+    border-radius: 8px;
+    padding: 10px;
+}
+
+.box-title {
+    font-size: 10px;
+    color: #64748b;
+    font-weight: 800;
+    margin-bottom: 8px;
+    text-align: center;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    padding-bottom: 4px;
+}
+
+pre {
+    font-family: monospace;
+    font-size: 11px;
+    line-height: 1.4;
+    text-align: center;
+    color: #e2e8f0;
+}
+
+/* QTE triggers */
+.qte-launchers {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.qte-launch-btn {
+    background: linear-gradient(135deg, rgba(0, 255, 102, 0.1) 0%, rgba(0, 255, 234, 0.1) 100%);
+    border: 1px solid rgba(0, 255, 102, 0.3);
+    color: #00ff66;
+    padding: 12px;
+    border-radius: 8px;
+    font-family: inherit;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.qte-launch-btn:hover {
+    border-color: #00ffea;
+    box-shadow: 0 0 10px rgba(0, 255, 234, 0.2);
+    transform: translateY(-2px);
+}

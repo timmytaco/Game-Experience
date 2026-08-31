@@ -43,7 +43,7 @@ public class BotwClimbingController : MonoBehaviour
         if (Physics.SphereCast(transform.position, sphereRadius, checkDirection, out hit, climbCheckDistance, climbableLayers))
         {
             // Enter climbing state on wall contact + jump button hold
-            if (!isClimbing && Input.GetButton("Jump") && currentStamina > 0)
+            if (!isClimbing && Avantris.AvantrisInput.GetButton("Jump") && currentStamina > 0)
             {
                 StartClimbing(hit);
             }
@@ -69,8 +69,8 @@ public class BotwClimbingController : MonoBehaviour
 
     void HandleClimbingMovement()
     {
-        float horizontalInput = Input.GetAxis("Horizontal");
-        float verticalInput = Input.GetAxis("Vertical");
+        float horizontalInput = Avantris.AvantrisInput.GetAxis("Horizontal");
+        float verticalInput = Avantris.AvantrisInput.GetAxis("Vertical");
         
         // Move along the wall face plane
         Vector3 climbDirection = transform.up * verticalInput + transform.right * horizontalInput;

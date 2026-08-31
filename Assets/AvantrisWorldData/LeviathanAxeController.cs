@@ -20,12 +20,12 @@ public class LeviathanAxeController : MonoBehaviour
     void Update()
     {
         // Left click throws the weapon
-        if (Input.GetMouseButtonDown(0) && !isFlying && !isRecalling)
+        if (Avantris.AvantrisInput.GetMouseButtonDown(0) && !isFlying && !isRecalling)
         {
             ThrowAxe();
         }
         // Right click pulls/recalls it back
-        else if (Input.GetMouseButtonDown(1) && isFlying && !isRecalling)
+        else if (Avantris.AvantrisInput.GetMouseButtonDown(1) && isFlying && !isRecalling)
         {
             StartRecall();
         }

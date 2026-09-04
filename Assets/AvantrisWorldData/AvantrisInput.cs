@@ -25,16 +25,33 @@ namespace Avantris
                     case KeyCode.D: return kb.dKey.wasPressedThisFrame || kb.rightArrowKey.wasPressedThisFrame;
                     case KeyCode.Q: return kb.qKey.wasPressedThisFrame;
                     case KeyCode.E: return kb.eKey.wasPressedThisFrame;
+                    case KeyCode.R: return kb.rKey.wasPressedThisFrame;
                     case KeyCode.G: return kb.gKey.wasPressedThisFrame;
                     case KeyCode.M: return kb.mKey.wasPressedThisFrame;
                     case KeyCode.F: return kb.fKey.wasPressedThisFrame;
                     case KeyCode.Space: return kb.spaceKey.wasPressedThisFrame;
                     case KeyCode.LeftShift: return kb.leftShiftKey.wasPressedThisFrame;
                     case KeyCode.Escape: return kb.escapeKey.wasPressedThisFrame;
+                    case KeyCode.Backspace: return kb.backspaceKey.wasPressedThisFrame;
+                    case KeyCode.Tab: return kb.tabKey.wasPressedThisFrame;
+                    case KeyCode.Return: return kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame;
+                    case KeyCode.KeypadEnter: return kb.numpadEnterKey.wasPressedThisFrame || kb.enterKey.wasPressedThisFrame;
+                    case KeyCode.LeftBracket: return kb.leftBracketKey.wasPressedThisFrame;
+                    case KeyCode.RightBracket: return kb.rightBracketKey.wasPressedThisFrame;
                     case KeyCode.UpArrow: return kb.upArrowKey.wasPressedThisFrame;
                     case KeyCode.DownArrow: return kb.downArrowKey.wasPressedThisFrame;
                     case KeyCode.LeftArrow: return kb.leftArrowKey.wasPressedThisFrame;
                     case KeyCode.RightArrow: return kb.rightArrowKey.wasPressedThisFrame;
+                    case KeyCode.Alpha1: case KeyCode.Keypad1: return kb.digit1Key.wasPressedThisFrame || kb.numpad1Key.wasPressedThisFrame;
+                    case KeyCode.Alpha2: case KeyCode.Keypad2: return kb.digit2Key.wasPressedThisFrame || kb.numpad2Key.wasPressedThisFrame;
+                    case KeyCode.Alpha3: case KeyCode.Keypad3: return kb.digit3Key.wasPressedThisFrame || kb.numpad3Key.wasPressedThisFrame;
+                    case KeyCode.Alpha4: case KeyCode.Keypad4: return kb.digit4Key.wasPressedThisFrame || kb.numpad4Key.wasPressedThisFrame;
+                    case KeyCode.Alpha5: case KeyCode.Keypad5: return kb.digit5Key.wasPressedThisFrame || kb.numpad5Key.wasPressedThisFrame;
+                    case KeyCode.Alpha6: case KeyCode.Keypad6: return kb.digit6Key.wasPressedThisFrame || kb.numpad6Key.wasPressedThisFrame;
+                    case KeyCode.Alpha7: case KeyCode.Keypad7: return kb.digit7Key.wasPressedThisFrame || kb.numpad7Key.wasPressedThisFrame;
+                    case KeyCode.Alpha8: case KeyCode.Keypad8: return kb.digit8Key.wasPressedThisFrame || kb.numpad8Key.wasPressedThisFrame;
+                    case KeyCode.Alpha9: case KeyCode.Keypad9: return kb.digit9Key.wasPressedThisFrame || kb.numpad9Key.wasPressedThisFrame;
+                    case KeyCode.Alpha0: case KeyCode.Keypad0: return kb.digit0Key.wasPressedThisFrame || kb.numpad0Key.wasPressedThisFrame;
                 }
             }
 #endif
@@ -55,6 +72,8 @@ namespace Avantris
                     case KeyCode.D: return kb.dKey.isPressed || kb.rightArrowKey.isPressed;
                     case KeyCode.Q: return kb.qKey.isPressed;
                     case KeyCode.E: return kb.eKey.isPressed;
+                    case KeyCode.R: return kb.rKey.isPressed;
+                    case KeyCode.F: return kb.fKey.isPressed;
                     case KeyCode.Space: return kb.spaceKey.isPressed;
                     case KeyCode.LeftShift: return kb.leftShiftKey.isPressed;
                 }

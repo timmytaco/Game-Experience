@@ -57,9 +57,9 @@ namespace Avantris
     public class GridCombatSystem : MonoBehaviour
     {
         [Header("Grid Config")]
-        public float cellSize = 1.5f;       // Size of each grid tile (5 ft in D&D)
-        public int gridWidth = 10;
-        public int gridHeight = 10;
+        public float cellSize = 1.0f;       // 1.0m per cube: Character barely fits in 1 cell (1.0m diameter)
+        public int gridWidth = 32;
+        public int gridHeight = 32;
         public Vector3 gridOrigin = Vector3.zero;
 
         [Header("Combat Queue")]
@@ -389,14 +389,39 @@ namespace Avantris
         {
             Vector3 startWorld = GridToWorld(start);
             Vector3 endWorld = GridToWorld(end);
-            Vector3 direction = endWorld - startWorld;
+            
+            // Raise raycast to chest/eye level so it doesn't collide with the floor or cell bottoms
+            Vector3 startRay = startWorld + Vector3.up * 1.0f;
+            Vector3 endRay = endWorld + Vector3.up * 1.0f;
+            Vector3 direction = endRay - startRay;
             float distance = direction.magnitude;
 
-            int layerMask = LayerMask.GetMask("Obstacle", "Terrain");
-            if (layerMask == 0) layerMask = ~0; // Fallback to all layers
+            if (distance < 0.5f) return true; // Directly adjacent / same cell always has LOS
 
-            bool hit = Physics.Raycast(startWorld, direction.normalized, distance, layerMask);
-            return !hit;
+            // Step slightly outward from the caster's origin so the ray doesn't self-intersect the caster's collider
+            Vector3 rayOrigin = startRay + direction.normalized * 0.6f;
+            float checkDist = Mathf.Max(0.1f, distance - 1.2f);
+
+            // RaycastAll ignoring triggers
+            RaycastHit[] hits = Physics.RaycastAll(rayOrigin, direction.normalized, checkDist, ~0, QueryTriggerInteraction.Ignore);
+            foreach (var hit in hits)
+            {
+                // Ignore player, monster, and characters
+                if (hit.collider == null) continue;
+                if (hit.collider.GetComponentInParent<AvantrisUnityBridge>() != null) continue;
+                if (hit.collider.GetComponentInParent<MonsterEncounter>() != null) continue;
+                
+                // If it hits a real solid obstruction/wall that isn't the floor
+                if (hit.point.y > gridOrigin.y + 0.2f)
+                {
+                    string colName = hit.collider.gameObject.name.ToLower();
+                    if (colName.Contains("floor") || colName.Contains("terrain") || colName.Contains("plane")) continue;
+                    Debug.Log($"[LOS] Line of sight obstructed by {hit.collider.gameObject.name} at {hit.point}");
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         public Vector3 GridToWorld(Vector3Int gridPos)
@@ -416,6 +441,47 @@ namespace Avantris
                 Mathf.FloorToInt(local.y / cellSize),
                 Mathf.FloorToInt(local.z / cellSize)
             );
+        }
+
+        /// <summary>
+        /// Returns all 3D grid cells that a character's physical volume overlaps (partially or fully).
+        /// </summary>
+        public List<Vector3Int> GetOccupiedCells(Vector3 worldPos, float radius = 0.5f, float height = 1.8f)
+        {
+            List<Vector3Int> occupied = new List<Vector3Int>();
+            int minX = Mathf.FloorToInt((worldPos.x - radius - gridOrigin.x) / cellSize);
+            int maxX = Mathf.FloorToInt((worldPos.x + radius - 0.001f - gridOrigin.x) / cellSize);
+            int minY = Mathf.Max(0, Mathf.FloorToInt((worldPos.y - gridOrigin.y) / cellSize));
+            int maxY = Mathf.FloorToInt((worldPos.y + height - 0.001f - gridOrigin.y) / cellSize);
+            int minZ = Mathf.FloorToInt((worldPos.z - radius - gridOrigin.z) / cellSize);
+            int maxZ = Mathf.FloorToInt((worldPos.z + radius - 0.001f - gridOrigin.z) / cellSize);
+
+            for (int x = minX; x <= maxX; x++)
+            {
+                for (int y = minY; y <= maxY; y++)
+                {
+                    for (int z = minZ; z <= maxZ; z++)
+                    {
+                        occupied.Add(new Vector3Int(x, y, z));
+                    }
+                }
+            }
+            return occupied;
+        }
+
+        /// <summary>
+        /// Checks if a character's physical bounds overlap with any targeted cells.
+        /// Even if the character is only partially inside a cell, this registers as a hit!
+        /// </summary>
+        public bool IsTargetIntersectingCells(Vector3 targetWorldPos, float targetRadius, float targetHeight, List<Vector3Int> cells)
+        {
+            if (cells == null || cells.Count == 0) return false;
+            List<Vector3Int> occupied = GetOccupiedCells(targetWorldPos, targetRadius, targetHeight);
+            for (int i = 0; i < occupied.Count; i++)
+            {
+                if (cells.Contains(occupied[i])) return true;
+            }
+            return false;
         }
     }
 }

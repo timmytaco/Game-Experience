@@ -131,6 +131,11 @@ namespace Avantris
         private Vector3 velocity;
         private bool isGrounded;
         private float currentSpeed;
+        [Header("Camera & View Settings")]
+        public float cameraDistance = 8.5f; // Pulled back from player for a wide, comfortable view (was 5.0f)
+        public float minCameraDistance = 4.0f;
+        public float maxCameraDistance = 16.0f;
+        public float cameraHeightOffset = 1.8f; // Elevated slightly so character doesn't block view
         private float cameraPitch = 20f;
         private float cameraYaw = 0f;
         private bool controlsEnabled = true;
@@ -164,7 +169,12 @@ namespace Avantris
         private bool isMovingToGridTile = false;
         private CharacterCombatState playerCombatState;
         private CharacterCombatState monsterCombatState;
+        private int playerBaseMovementPool = 6;
         private int playerRemainingMovement = 6;
+        private float playerBaseMovementDistance = 9.0f; // 30 feet in meters
+        private float playerRemainingMovementDistance = 9.0f;
+        private bool playerHasDashedThisTurn = false;
+        private int selectedActionButtonIndex = 0;
         private bool playerHasAction = true;
         private bool playerHasBonusAction = true;
         private bool playerHasFreeInteract = true;
@@ -173,6 +183,25 @@ namespace Avantris
         private bool playerIsDodging = false;
         private bool playerIsDisengaged = false;
         private bool monsterIsDisengaged = false;
+
+        // Dynamic combat guidance & toast feedback
+        private string combatActionToastMessage = "";
+        private float combatActionToastTimer = 0f;
+
+        public void ShowActionFeedback(string message, float duration = 2.5f)
+        {
+            combatActionToastMessage = message;
+            combatActionToastTimer = duration;
+            Debug.Log($"📣 [Combat Guidance] {message}");
+        }
+
+        // Battle & QTE Briefing & Preparation state
+        private bool isCombatIntroActive = false;
+        private bool isQteInPrepPhase = false;
+        private string qtePrepTitle = "";
+        private string qtePrepControlDevice = "";
+        private string qtePrepInstructions = "";
+        private string qtePrepTip = "";
 
         [Header("Active Skill QTE System")]
         public QteType activeQteType = QteType.None;
@@ -254,7 +283,8 @@ namespace Avantris
         public enum GridVisibilityMode { All, InteractionOnly, None }
 
         [Header("Aiming & Visual Toggles")]
-        public GridVisibilityMode currentGridMode = GridVisibilityMode.All;
+        public GridVisibilityMode currentGridMode = GridVisibilityMode.None;
+        public bool isWorldGridToggled = false; // Hidden unless toggled by player (press G just like Minecraft F3+G)
         private bool isAimingAttack = false;
         private string aimingType = "";
         private int currentSpellShapeIndex = 0; // 0 = Sphere, 1 = Cone, 2 = Line, 3 = ZigZag
@@ -270,6 +300,58 @@ namespace Avantris
         private GameObject monsterVisualObject;
         private Dictionary<Vector3Int, GameObject> gridCellVisuals = new Dictionary<Vector3Int, GameObject>();
 
+        private GameObject worldGridMeshObject;
+        private Mesh worldGridMesh;
+        private MeshFilter worldGridMeshFilter;
+        private MeshRenderer worldGridMeshRenderer;
+        private Material worldGridLineMaterial;
+        private Material highlightFillMaterial;
+        private Material highlightLineMaterial;
+
+        private class HighlightCellInstance
+        {
+            public GameObject rootObject;
+            public LineRenderer lineRenderer;
+            public Renderer fillRenderer;
+        }
+        private List<HighlightCellInstance> highlightCellPool = new List<HighlightCellInstance>();
+
+        private struct HighlightCellRequest
+        {
+            public Color fillColor;
+            public Color lineColor;
+        }
+
+        private class VoxelCellData
+        {
+            public GameObject gameObject;
+            public LineRenderer lineRenderer;
+            public Renderer fillRenderer;
+            public bool isInteracting;
+        }
+        private Dictionary<Vector3Int, VoxelCellData> voxelCellDataMap = new Dictionary<Vector3Int, VoxelCellData>();
+
+        // 16 points tracing all 12 edges of a unit cube (-0.5 to +0.5)
+        private static readonly Vector3[] BoxWireframePoints = new Vector3[]
+        {
+            new Vector3(-0.5f, -0.5f, -0.5f),
+            new Vector3( 0.5f, -0.5f, -0.5f),
+            new Vector3( 0.5f, -0.5f,  0.5f),
+            new Vector3(-0.5f, -0.5f,  0.5f),
+            new Vector3(-0.5f, -0.5f, -0.5f), // Bottom square
+            new Vector3(-0.5f,  0.5f, -0.5f), // Pillar 1
+            new Vector3( 0.5f,  0.5f, -0.5f),
+            new Vector3( 0.5f,  0.5f,  0.5f),
+            new Vector3(-0.5f,  0.5f,  0.5f),
+            new Vector3(-0.5f,  0.5f, -0.5f), // Top square
+            new Vector3(-0.5f,  0.5f,  0.5f),
+            new Vector3(-0.5f, -0.5f,  0.5f), // Pillar 2
+            new Vector3( 0.5f, -0.5f,  0.5f),
+            new Vector3( 0.5f,  0.5f,  0.5f), // Pillar 3
+            new Vector3( 0.5f,  0.5f, -0.5f),
+            new Vector3( 0.5f, -0.5f, -0.5f)  // Pillar 4
+        };
+
         void Start()
         {
             controller = GetComponent<CharacterController>();
@@ -279,6 +361,12 @@ namespace Avantris
             currentSpeed = walkSpeed;
             currentStamina = staminaMax;
             if (climbableLayers.value == 0) climbableLayers = ~0;
+
+            // Clean up any lingering placeholder capsules/cubes from previous scene sessions
+            var legacyCapsule = GameObject.Find("[Player Visual Capsule]");
+            if (legacyCapsule != null) Destroy(legacyCapsule);
+            var legacyCube = GameObject.Find("[Monster Visual Cube]");
+            if (legacyCube != null) Destroy(legacyCube);
 
             // Find or set cameraPivot
             if (cameraPivot == null)
@@ -342,20 +430,40 @@ namespace Avantris
             {
                 InitializeUnityVoxelVisuals();
             }
+
+            // Grid is hidden by default unless toggled on by player (press G just like Minecraft F3+G)
+            isWorldGridToggled = false;
+            currentGridMode = GridVisibilityMode.None;
+            if (worldGridMeshObject != null) worldGridMeshObject.SetActive(false);
         }
 
         void Update()
         {
-            // Toggle cursor lock with Escape / Click for easy focus in Game View
-            if (AvantrisInput.GetKeyDown(KeyCode.Escape))
+            // Toggle cursor lock with Escape / Click for easy focus in Game View (only during free-roam)
+            if (!isGridCombatActive && activeQteType == QteType.None)
             {
-                Cursor.lockState = (Cursor.lockState == CursorLockMode.Locked) ? CursorLockMode.None : CursorLockMode.Locked;
-                Cursor.visible = (Cursor.lockState != CursorLockMode.Locked);
+                if (AvantrisInput.GetKeyDown(KeyCode.Escape))
+                {
+                    Cursor.lockState = (Cursor.lockState == CursorLockMode.Locked) ? CursorLockMode.None : CursorLockMode.Locked;
+                    Cursor.visible = (Cursor.lockState != CursorLockMode.Locked);
+                }
+                else if (AvantrisInput.GetMouseButtonDown(0) && Cursor.lockState != CursorLockMode.Locked)
+                {
+                    Cursor.lockState = CursorLockMode.Locked;
+                    Cursor.visible = false;
+                }
             }
-            else if (AvantrisInput.GetMouseButtonDown(0) && Cursor.lockState != CursorLockMode.Locked)
+
+            // Update combat guidance toast timer
+            if (combatActionToastTimer > 0f)
             {
-                Cursor.lockState = CursorLockMode.Locked;
-                Cursor.visible = false;
+                combatActionToastTimer -= Time.deltaTime;
+            }
+
+            // Keyboard shortcut to cancel aiming overlay
+            if (isAimingAttack && (AvantrisInput.GetKeyDown(KeyCode.Escape) || AvantrisInput.GetKeyDown(KeyCode.Backspace)))
+            {
+                CancelAimingMode();
             }
 
             // 1. If active QTE is running, update it and skip other player movement
@@ -368,11 +476,14 @@ namespace Avantris
             // 2. Handle QTE resolution callbacks
             CheckQteResolution();
 
-            // Toggle grid cubes visibility mode
+            // Toggle world block grid (like pressing F3+G in Minecraft)
             if (AvantrisInput.GetKeyDown(KeyCode.G))
             {
-                currentGridMode = (GridVisibilityMode)(((int)currentGridMode + 1) % 3);
-                Debug.Log($"[Grid Overlay] Cycle grid visibility mode: {currentGridMode}");
+                isWorldGridToggled = !isWorldGridToggled;
+                currentGridMode = isWorldGridToggled ? GridVisibilityMode.All : GridVisibilityMode.None;
+                combatActionToastMessage = isWorldGridToggled ? "🌐 World Block Grid: ON [G] (Minecraft Style)" : "🌐 World Block Grid: OFF [G]";
+                combatActionToastTimer = 2.0f;
+                Debug.Log($"[World Grid Toggle] {(isWorldGridToggled ? "ENABLED" : "DISABLED")} - Whole world grid mode");
             }
 
             // Ground check
@@ -382,20 +493,18 @@ namespace Avantris
                 velocity.y = -2f;
             }
 
-            if (controlsEnabled)
+            // Combat & Movement Handling
+            if (isGridCombatActive)
             {
-                if (!isGridCombatActive)
-                {
-                    HandleCameraLook();
-                }
+                Handle3DGridCombat();
+            }
+            else if (controlsEnabled)
+            {
+                HandleCameraLook();
 
                 if (isClimbing)
                 {
                     HandleClimbingMovement();
-                }
-                else if (isGridCombatActive)
-                {
-                    Handle3DGridCombat();
                 }
                 else
                 {
@@ -405,8 +514,8 @@ namespace Avantris
                 }
             }
 
-            // Apply gravity (if not climbing and not in active turn-based combat)
-            if (!isClimbing && !isGridCombatActive && controller != null)
+            // Apply gravity (if not climbing)
+            if (!isClimbing && controller != null)
             {
                 velocity.y += gravity * Time.deltaTime;
                 controller.Move(velocity * Time.deltaTime);
@@ -425,24 +534,12 @@ namespace Avantris
         {
             if (cameraPivot != null)
             {
-                if (!isGridCombatActive)
-                {
-                    // Smooth 3rd-person camera follower in free-roam
-                    Vector3 targetFocus = transform.position + Vector3.up * 1.5f;
-                    Quaternion camRot = Quaternion.Euler(cameraPitch, cameraYaw, 0f);
-                    Vector3 camOffset = camRot * new Vector3(0f, 0f, -5f);
-                    cameraPivot.position = Vector3.Lerp(cameraPivot.position, targetFocus + camOffset, Time.deltaTime * 15f);
-                    cameraPivot.rotation = Quaternion.LookRotation(targetFocus - cameraPivot.position);
-                }
-                else
-                {
-                    // Tactical 3D battle camera overlooking the combat arena
-                    Vector3 midpoint = (transform.position + (monsterTransform != null ? monsterTransform.position : transform.position)) * 0.5f;
-                    Vector3 targetFocus = midpoint + Vector3.up * 0.8f;
-                    Vector3 targetCamPos = midpoint + new Vector3(-6f, 7.5f, -6f);
-                    cameraPivot.position = Vector3.Lerp(cameraPivot.position, targetCamPos, Time.deltaTime * 5f);
-                    cameraPivot.rotation = Quaternion.Slerp(cameraPivot.rotation, Quaternion.LookRotation(targetFocus - cameraPivot.position), Time.deltaTime * 5f);
-                }
+                // Seamless 3rd-person camera follower ALWAYS (in both free-roam and combat)
+                Vector3 targetFocus = transform.position + Vector3.up * cameraHeightOffset;
+                Quaternion camRot = Quaternion.Euler(cameraPitch, cameraYaw, 0f);
+                Vector3 camOffset = camRot * new Vector3(0f, 0f, -cameraDistance);
+                cameraPivot.position = Vector3.Lerp(cameraPivot.position, targetFocus + camOffset, Time.deltaTime * 15f);
+                cameraPivot.rotation = Quaternion.LookRotation(targetFocus - cameraPivot.position);
             }
         }
 
@@ -493,6 +590,13 @@ namespace Avantris
             cameraYaw += mouseX;
             cameraPitch -= mouseY;
             cameraPitch = Mathf.Clamp(cameraPitch, -25f, 65f);
+
+            // Dynamic mouse scroll wheel zoom
+            float scroll = AvantrisInput.GetAxis("Mouse ScrollWheel");
+            if (Mathf.Abs(scroll) > 0.005f)
+            {
+                cameraDistance = Mathf.Clamp(cameraDistance - scroll * 5.0f, minCameraDistance, maxCameraDistance);
+            }
         }
 
         // =========================================================================
@@ -835,22 +939,38 @@ namespace Avantris
 
             List<CharacterCombatState> participants = new List<CharacterCombatState> { playerCombatState, monsterCombatState };
             
-            // Reposition characters in 3D Space
-            transform.position = combatSystem.GridToWorld(playerCombatState.gridPosition);
-            if (monsterTransform != null)
+            // Characters remain in their exact natural 3D world positions - seamless transition without teleportation!
+            if (combatSystem != null)
             {
-                monsterTransform.position = combatSystem.GridToWorld(monsterCombatState.gridPosition);
+                playerCombatState.gridPosition = combatSystem.WorldToGrid(transform.position);
+                if (monsterTransform != null)
+                {
+                    monsterCombatState.gridPosition = combatSystem.WorldToGrid(monsterTransform.position);
+                }
             }
 
             isGridCombatActive = true;
+            // Keep grid hidden unless toggled on by player (default OFF, toggle with [G] just like Minecraft)
+            isCombatIntroActive = true; // Show combat intro modal before starting round!
             SetControlsEnabled(false);
+
+            // Ensure player character renderer remains visible
+            var playerRend = GetComponent<MeshRenderer>();
+            if (playerRend != null)
+            {
+                playerRend.enabled = true;
+            }
+
+            // Unlock mouse cursor for combat UI interaction
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
             
             // Reset player turn pools
             ResetPlayerTurnPools();
 
             // Start system combat turns
             combatSystem.StartCombat(participants);
-            Debug.Log($"⚔️ [Tactical Combat Active] Grid arena initialized! Player at {playerCombatState.gridPosition}, Boss at {monsterCombatState.gridPosition}.");
+            Debug.Log($"⚔️ [Tactical Combat Active] Fluid arena initialized! Player at {transform.position}, Boss at {(monsterTransform != null ? monsterTransform.position.ToString() : "N/A")}.");
         }
 
         private void ResetPlayerTurnPools()
@@ -859,7 +979,14 @@ namespace Avantris
             if (playerCombatState.canFly && playerCombatState.flySpeed > maxMove) maxMove = playerCombatState.flySpeed;
             if (playerCombatState.canBurrow && playerCombatState.burrowSpeed > maxMove) maxMove = playerCombatState.burrowSpeed;
 
+            playerBaseMovementPool = maxMove;
             playerRemainingMovement = maxMove;
+
+            // D&D 30 ft movement in meters (6 tiles * 1.5m = 9.0 meters)
+            playerBaseMovementDistance = maxMove * 1.5f;
+            playerRemainingMovementDistance = playerBaseMovementDistance;
+
+            playerHasDashedThisTurn = false;
             playerHasAction = true;
             playerHasBonusAction = true;
             playerHasFreeInteract = true;
@@ -877,132 +1004,23 @@ namespace Avantris
 
         private void Handle3DGridCombat()
         {
-            // 1. Handle animated lerps
-            if (isMovingToGridTile)
-            {
-                transform.position = Vector3.MoveTowards(transform.position, targetGridWorldPos, walkSpeed * 2f * Time.deltaTime);
-                Vector3 lookDir = (targetGridWorldPos - transform.position);
-                lookDir.y = 0;
-                if (lookDir.magnitude > 0.05f)
-                {
-                    transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(lookDir), Time.deltaTime * 10f);
-                }
+            // Pause combat processing while combat intro modal is being read
+            if (isCombatIntroActive) return;
 
-                if (animator != null) animator.SetFloat("Speed", 0.5f);
-
-                if (Vector3.Distance(transform.position, targetGridWorldPos) < 0.02f)
-                {
-                    transform.position = targetGridWorldPos;
-                    isMovingToGridTile = false;
-                    if (animator != null) animator.SetFloat("Speed", 0f);
-                }
-                return;
-            }
-
-            // FF4 style combat animations: run forward -> strike -> run back
-            if (currentCombatStep == CombatStep.MovingToTarget)
-            {
-                transform.position = Vector3.MoveTowards(transform.position, targetPosition, runSpeed * Time.deltaTime);
-                Vector3 look = (targetPosition - transform.position);
-                look.y = 0;
-                if (look.magnitude > 0.05f) transform.rotation = Quaternion.LookRotation(look);
-                if (animator != null) animator.SetFloat("Speed", 1.0f);
-
-                if (Vector3.Distance(transform.position, targetPosition) < 0.05f)
-                {
-                    currentCombatStep = CombatStep.Striking;
-                    combatTimer = 0.8f; // duration of animation
-                    if (animator != null) animator.SetTrigger("ThrowTrigger");
-                    
-                    // Attack roll calculation in 3D with QTE modifiers
-                    int roll = 0;
-                    bool isCrit = false;
-                    int bonus = Mathf.FloorToInt((playerCombatState.stats.strength - 10) / 2f);
-                    bool hit = false;
-
-                    if (currentQteResult == QteResult.Perfect)
-                    {
-                        hit = true;
-                        isCrit = true;
-                        Debug.Log("🎯 PERFECT TIMING! Slashing strike is a guaranteed Critical Hit!");
-                    }
-                    else if (currentQteResult == QteResult.NormalSuccess)
-                    {
-                        bonus += 2;
-                        hit = combatSystem.PerformAttackRoll(playerCombatState, monsterCombatState, bonus, RollModifiers.None, out roll, out isCrit);
-                        Debug.Log($"[QTE Attack Boost] Timing check succeeded! +2 to hit. Hit? {hit}");
-                    }
-                    else // QteResult.Fail
-                    {
-                        hit = false;
-                        playerHasReaction = false; // lost reaction balance
-                        Debug.LogWarning("💥 [QTE Ruthless Fail] Mistimed Slash! Auto-miss and lost Reaction balance until next turn!");
-                    }
-
-                    if (hit)
-                    {
-                        // 1d8 weapon damage (double dice count if critical hit)
-                        int diceCount = isCrit ? 2 : 1;
-                        int dmg = 0;
-                        for (int i = 0; i < diceCount; i++) dmg += UnityEngine.Random.Range(1, 9);
-                        dmg += bonus;
-
-                        // Apply QTE decay factor (less reward for hesitating) and speed bonus multiplier (Osu critical hit precision)
-                        dmg = Mathf.Max(1, Mathf.RoundToInt(dmg * qteDecayMultiplier * qteSpeedBonusMultiplier));
-
-                        monsterCombatState.currentHP = Mathf.Max(0, monsterCombatState.currentHP - dmg);
-                        Debug.Log($"[Strike] {(isCrit ? "CRITICAL HIT! " : "")}Dealt {dmg} damage to Chuckles (Time-Decay: {qteDecayMultiplier:F2}x)! (HP: {monsterCombatState.currentHP}/{monsterCombatState.maxHP})");
-                        
-                        if (monsterCombatState.currentHP <= 0)
-                        {
-                            ResolveCombatVictory();
-                        }
-                    }
-                    else
-                    {
-                        Debug.Log("[Strike] MISS! Chuckles dodges.");
-                    }
-                }
-                return;
-            }
-
+            // 1. Direct fluid 3D combat processing (no tile-by-tile lerp lock)
             if (currentCombatStep == CombatStep.Striking)
             {
                 combatTimer -= Time.deltaTime;
                 if (combatTimer <= 0)
                 {
-                    currentCombatStep = CombatStep.ReturningToHome;
-                }
-                return;
-            }
-
-            if (currentCombatStep == CombatStep.ReturningToHome)
-            {
-                transform.position = Vector3.MoveTowards(transform.position, homePosition, runSpeed * Time.deltaTime);
-                Vector3 look = (homePosition - transform.position);
-                look.y = 0;
-                if (look.magnitude > 0.05f) transform.rotation = Quaternion.LookRotation(look);
-                if (animator != null) animator.SetFloat("Speed", 1.0f);
-
-                if (Vector3.Distance(transform.position, homePosition) < 0.05f)
-                {
-                    transform.position = homePosition;
-                    // Face the monster again
-                    if (monsterTransform != null)
-                    {
-                        Vector3 face = (monsterTransform.position - transform.position);
-                        face.y = 0;
-                        if (face.magnitude > 0.05f) transform.rotation = Quaternion.LookRotation(face);
-                    }
                     currentCombatStep = CombatStep.Idle;
                     if (animator != null) animator.SetFloat("Speed", 0f);
-
-                    if (monsterCombatState.currentHP <= 0)
-                    {
-                        ResolveCombatVictory();
-                    }
                 }
-                return;
+            }
+            else if (currentCombatStep != CombatStep.Idle)
+            {
+                // Failsafe auto-recovery: never stay stuck in non-idle state
+                currentCombatStep = CombatStep.Idle;
             }
 
             // Check turn
@@ -1024,8 +1042,11 @@ namespace Avantris
                     return;
                 }
 
-                // Let player move via WASD tile-by-tile
-                HandlePlayerGridMovement();
+                // Let player move via natural fluid WASD within turn movement budget
+                HandlePlayerTurnCombatMovement();
+
+                // Handle keyboard action hotkeys (1-7, Space, Tab, Enter)
+                HandlePlayerActionKeyboardInputs();
             }
             else
             {
@@ -1034,105 +1055,260 @@ namespace Avantris
             }
         }
 
-        private void HandlePlayerGridMovement()
+        private void HandlePlayerActionKeyboardInputs()
         {
-            Vector3Int step = Vector3Int.zero;
-            if (AvantrisInput.GetKeyDown(KeyCode.W) || AvantrisInput.GetKeyDown(KeyCode.UpArrow)) step = new Vector3Int(0, 0, 1);
-            else if (AvantrisInput.GetKeyDown(KeyCode.S) || AvantrisInput.GetKeyDown(KeyCode.DownArrow)) step = new Vector3Int(0, 0, -1);
-            else if (AvantrisInput.GetKeyDown(KeyCode.A) || AvantrisInput.GetKeyDown(KeyCode.LeftArrow)) step = new Vector3Int(-1, 0, 0);
-            else if (AvantrisInput.GetKeyDown(KeyCode.D) || AvantrisInput.GetKeyDown(KeyCode.RightArrow)) step = new Vector3Int(1, 0, 0);
-            else if (AvantrisInput.GetKeyDown(KeyCode.Q)) step = new Vector3Int(0, 1, 0);   // Ascend voxel grid
-            else if (AvantrisInput.GetKeyDown(KeyCode.E)) step = new Vector3Int(0, -1, 0);  // Descend voxel grid
+            if (isAimingAttack || activeQteType != QteType.None || isQteInPrepPhase) return;
 
-            if (step != Vector3Int.zero)
+            // Direct Number Hotkeys 1-7 & Space to End Turn
+            if (AvantrisInput.GetKeyDown(KeyCode.Alpha1) || AvantrisInput.GetKeyDown(KeyCode.Keypad1))
             {
-                if (playerRemainingMovement <= 0)
+                selectedActionButtonIndex = 0;
+                ExecuteActionButtonByIndex(0);
+            }
+            else if (AvantrisInput.GetKeyDown(KeyCode.Alpha2) || AvantrisInput.GetKeyDown(KeyCode.Keypad2))
+            {
+                selectedActionButtonIndex = 1;
+                ExecuteActionButtonByIndex(1);
+            }
+            else if (AvantrisInput.GetKeyDown(KeyCode.Alpha3) || AvantrisInput.GetKeyDown(KeyCode.Keypad3))
+            {
+                selectedActionButtonIndex = 2;
+                ExecuteActionButtonByIndex(2);
+            }
+            else if (AvantrisInput.GetKeyDown(KeyCode.Alpha4) || AvantrisInput.GetKeyDown(KeyCode.Keypad4))
+            {
+                selectedActionButtonIndex = 3;
+                ExecuteActionButtonByIndex(3);
+            }
+            else if (AvantrisInput.GetKeyDown(KeyCode.Alpha5) || AvantrisInput.GetKeyDown(KeyCode.Keypad5))
+            {
+                selectedActionButtonIndex = 4;
+                ExecuteActionButtonByIndex(4);
+            }
+            else if (AvantrisInput.GetKeyDown(KeyCode.Alpha6) || AvantrisInput.GetKeyDown(KeyCode.Keypad6))
+            {
+                selectedActionButtonIndex = 5;
+                ExecuteActionButtonByIndex(5);
+            }
+            else if (AvantrisInput.GetKeyDown(KeyCode.Alpha7) || AvantrisInput.GetKeyDown(KeyCode.Keypad7))
+            {
+                selectedActionButtonIndex = 6;
+                ExecuteActionButtonByIndex(6);
+            }
+            else if (AvantrisInput.GetKeyDown(KeyCode.Space))
+            {
+                selectedActionButtonIndex = 7;
+                ExecuteActionButtonByIndex(7);
+            }
+
+            // Tab / Bracket navigation between buttons
+            if (AvantrisInput.GetKeyDown(KeyCode.Tab) || AvantrisInput.GetKeyDown(KeyCode.RightBracket))
+            {
+                selectedActionButtonIndex = (selectedActionButtonIndex + 1) % 8;
+            }
+            else if (AvantrisInput.GetKeyDown(KeyCode.LeftBracket))
+            {
+                selectedActionButtonIndex = (selectedActionButtonIndex - 1 + 8) % 8;
+            }
+            else if (AvantrisInput.GetKeyDown(KeyCode.Return) || AvantrisInput.GetKeyDown(KeyCode.KeypadEnter))
+            {
+                ExecuteActionButtonByIndex(selectedActionButtonIndex);
+            }
+        }
+
+        private void ExecuteActionButtonByIndex(int index)
+        {
+            switch (index)
+            {
+                case 0: // Strike
+                    if (!playerHasAction)
+                    {
+                        ShowActionFeedback("❌ Main Action already spent! Use [4] Taunt (Bonus Action), reposition with WASD, or press [Space] to End Turn.");
+                        return;
+                    }
+                    EnterAimingMode("Strike");
+                    break;
+                case 1: // Spell
+                    if (!playerHasAction)
+                    {
+                        ShowActionFeedback("❌ Main Action already spent! Use [4] Taunt (Bonus Action), reposition with WASD, or press [Space] to End Turn.");
+                        return;
+                    }
+                    EnterAimingMode("Spell");
+                    break;
+                case 2: // Buff
+                    if (!playerHasAction)
+                    {
+                        ShowActionFeedback("❌ Main Action already spent! Use [4] Taunt (Bonus Action), reposition with WASD, or press [Space] to End Turn.");
+                        return;
+                    }
+                    EnterAimingMode("Buff");
+                    break;
+                case 3: // Taunt (Bonus Action)
+                    if (!playerHasBonusAction)
+                    {
+                        ShowActionFeedback("❌ Bonus Action already spent this turn! Press [Space] to End Turn or move with WASD.");
+                        return;
+                    }
+                    EnterAimingMode("Taunt");
+                    break;
+                case 4: // Dash
+                    if (!playerHasAction)
+                    {
+                        ShowActionFeedback("❌ Main Action already spent! Cannot Dash.");
+                        return;
+                    }
+                    if (playerHasDashedThisTurn)
+                    {
+                        ShowActionFeedback("❌ Dash has already been used this turn!");
+                        return;
+                    }
+                    TryPlayerDash();
+                    break;
+                case 5: // Dodge
+                    if (!playerHasAction)
+                    {
+                        ShowActionFeedback("❌ Main Action already spent! Cannot Dodge.");
+                        return;
+                    }
+                    TryPlayerDodge();
+                    break;
+                case 6: // Disengage
+                    if (!playerHasAction)
+                    {
+                        ShowActionFeedback("❌ Main Action already spent! Cannot Disengage.");
+                        return;
+                    }
+                    TryPlayerDisengage();
+                    break;
+                case 7: // End Turn
+                    EndPlayerTurn();
+                    break;
+            }
+        }
+
+        private void HandlePlayerTurnCombatMovement()
+        {
+            // Keep mouse look active so 3rd-person camera behaves identically in combat
+            HandleCameraLook();
+
+            float horizontal = AvantrisInput.GetAxis("Horizontal");
+            float vertical = AvantrisInput.GetAxis("Vertical");
+
+            Vector3 camFwd = (cameraPivot != null) ? cameraPivot.forward : transform.forward;
+            Vector3 camRight = (cameraPivot != null) ? cameraPivot.right : transform.right;
+            camFwd.y = 0;
+            camRight.y = 0;
+            camFwd.Normalize();
+            camRight.Normalize();
+
+            Vector3 moveDirection = camFwd * vertical + camRight * horizontal;
+
+            if (moveDirection.magnitude > 0.05f)
+            {
+                float speed = AvantrisInput.GetKey(KeyCode.LeftShift) ? runSpeed : walkSpeed;
+
+                if (playerRemainingMovementDistance > 0.02f)
                 {
-                    Debug.LogWarning("[Movement] Out of movement points! Use Dash to get more.");
-                    return;
-                }
+                    Vector3 prevPos = transform.position;
+                    Vector3 moveStep = moveDirection.normalized * speed * Time.deltaTime;
 
-                Vector3Int oldPos = playerCombatState.gridPosition;
-                Vector3Int targetPos = playerCombatState.gridPosition + step;
-                if (targetPos.x >= 0 && targetPos.x < combatSystem.gridWidth && 
-                    targetPos.y >= -10 && targetPos.y < 20 && 
-                    targetPos.z >= 0 && targetPos.z < combatSystem.gridHeight)
-                {
-                    if (targetPos == monsterCombatState.gridPosition && monsterCombatState.currentHP > 0)
+                    if (controller != null)
                     {
-                        Debug.LogWarning("[Movement] Cannot enter monster's cell!");
-                        return;
+                        controller.Move(moveStep);
+                    }
+                    else
+                    {
+                        transform.position += moveStep;
                     }
 
-                    // Enforce checks for flight and burrowing capabilities
-                    if (targetPos.y > 0 && !playerCombatState.canFly)
+                    // Deduct horizontal distance traveled
+                    Vector3 delta = transform.position - prevPos;
+                    delta.y = 0;
+                    float distMoved = delta.magnitude;
+                    if (distMoved == 0f) distMoved = moveStep.magnitude;
+
+                    playerRemainingMovementDistance = Mathf.Max(0f, playerRemainingMovementDistance - distMoved);
+                    playerRemainingMovement = Mathf.CeilToInt(playerRemainingMovementDistance / 1.5f);
+
+                    // Face move direction smoothly
+                    transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(moveDirection.normalized), Time.deltaTime * 12f);
+
+                    if (animator != null)
                     {
-                        Debug.LogWarning("[Movement] Cannot enter air! Character does not have flying capability.");
-                        return;
-                    }
-                    if (targetPos.y < 0 && !playerCombatState.canBurrow)
-                    {
-                        Debug.LogWarning("[Movement] Cannot enter ground! Character does not have burrowing capability.");
-                        return;
+                        animator.SetFloat("Speed", speed > walkSpeed ? 1.0f : 0.5f);
                     }
 
-                    // Opportunity Attack Check in 3D
-                    int oldDist = Mathf.Max(
-                        Mathf.Abs(oldPos.x - monsterCombatState.gridPosition.x),
-                        Mathf.Max(
-                            Mathf.Abs(oldPos.y - monsterCombatState.gridPosition.y),
-                            Mathf.Abs(oldPos.z - monsterCombatState.gridPosition.z)
-                        )
-                    );
-                    int newDist = Mathf.Max(
-                        Mathf.Abs(targetPos.x - monsterCombatState.gridPosition.x),
-                        Mathf.Max(
-                            Mathf.Abs(targetPos.y - monsterCombatState.gridPosition.y),
-                            Mathf.Abs(targetPos.z - monsterCombatState.gridPosition.z)
-                        )
-                    );
-
-                    if (oldDist <= 1 && newDist > 1 && monsterCombatState.currentHP > 0)
+                    // Dynamically sync grid position in background
+                    if (combatSystem != null && playerCombatState != null)
                     {
-                        if (!playerIsDisengaged && monsterHasReaction)
+                        playerCombatState.gridPosition = combatSystem.WorldToGrid(transform.position);
+                    }
+
+                    // Opportunity attack trigger: moving away from monster while within reach
+                    if (monsterTransform != null && !playerIsDisengaged && monsterHasReaction && monsterCombatState != null && monsterCombatState.currentHP > 0)
+                    {
+                        float prevDist = Vector3.Distance(prevPos, monsterTransform.position);
+                        float currentDist = Vector3.Distance(transform.position, monsterTransform.position);
+                        if (prevDist <= 2.5f && currentDist > 2.5f)
                         {
-                            monsterHasReaction = false;
-                            Debug.Log("⚔️ [Opportunity Attack] You provoke an Opportunity Attack by leaving the monster's reach!");
-                            
-                            int roll;
-                            bool isCrit;
-                            RollModifiers rollMod = playerIsDodging ? RollModifiers.Disadvantage : RollModifiers.None;
-                            bool hit = combatSystem.PerformAttackRoll(monsterCombatState, playerCombatState, 3, rollMod, out roll, out isCrit);
-
-                            if (hit)
-                            {
-                                int diceCount = isCrit ? 2 : 1;
-                                int dmg = 0;
-                                for (int i = 0; i < diceCount; i++) dmg += UnityEngine.Random.Range(1, 7);
-                                dmg += 2;
-
-                                playerCombatState.currentHP = Mathf.Max(0, playerCombatState.currentHP - dmg);
-                                Debug.Log($"💥 {(isCrit ? "CRITICAL " : "")}HIT! Chuckles hits you for {dmg} damage! (Your HP: {playerCombatState.currentHP}/{playerCombatState.maxHP})");
-                                if (playerCombatState.currentHP <= 0)
-                                {
-                                    playerCombatState.isDying = true;
-                                    playerCombatState.deathSaveSuccesses = 0;
-                                    playerCombatState.deathSaveFailures = 0;
-                                    Debug.LogWarning($"💥 {playerCombatState.name} has dropped to 0 HP and is DYING! Must roll Death Saving Throws.");
-                                }
-                            }
-                            else
-                            {
-                                Debug.Log("💨 MISS! You successfully dodge the swipe.");
-                            }
+                            TriggerMonsterOpportunityAttack();
                         }
                     }
-
-                    playerRemainingMovement--;
-                    playerCombatState.gridPosition = targetPos;
-                    targetGridWorldPos = combatSystem.GridToWorld(targetPos);
-                    isMovingToGridTile = true;
                 }
+                else
+                {
+                    // Out of base movement: check if Action can be used to Dash
+                    if (playerHasAction && !playerHasDashedThisTurn)
+                    {
+                        playerHasAction = false;
+                        playerHasDashedThisTurn = true;
+                        playerRemainingMovementDistance += playerBaseMovementDistance;
+                        playerRemainingMovement += playerBaseMovementPool;
+                        Debug.Log($"⚡ [D&D Dash] Movement exceeded base speed! Action slot used to DASH (+{playerBaseMovementDistance:F1}m / {Mathf.RoundToInt(playerBaseMovementDistance * 3.28f)} ft)!");
+                    }
+                    else
+                    {
+                        if (animator != null) animator.SetFloat("Speed", 0f);
+                    }
+                }
+            }
+            else
+            {
+                if (animator != null) animator.SetFloat("Speed", 0f);
+            }
+        }
+
+        private void TriggerMonsterOpportunityAttack()
+        {
+            monsterHasReaction = false;
+            Debug.Log("⚔️ [Opportunity Attack] You provoke an Opportunity Attack by moving out of Chuckles' reach!");
+            
+            int roll;
+            bool isCrit;
+            RollModifiers rollMod = playerIsDodging ? RollModifiers.Disadvantage : RollModifiers.None;
+            bool hit = combatSystem.PerformAttackRoll(monsterCombatState, playerCombatState, 3, rollMod, out roll, out isCrit);
+
+            if (hit)
+            {
+                int diceCount = isCrit ? 2 : 1;
+                int dmg = 0;
+                for (int i = 0; i < diceCount; i++) dmg += UnityEngine.Random.Range(1, 7);
+                dmg += 2;
+
+                playerCombatState.currentHP = Mathf.Max(0, playerCombatState.currentHP - dmg);
+                Debug.Log($"💥 {(isCrit ? "CRITICAL " : "")}HIT! Chuckles strikes you on Opportunity Attack for {dmg} damage! (HP: {playerCombatState.currentHP}/{playerCombatState.maxHP})");
+                if (playerCombatState.currentHP <= 0)
+                {
+                    playerCombatState.isDying = true;
+                    playerCombatState.deathSaveSuccesses = 0;
+                    playerCombatState.deathSaveFailures = 0;
+                    Debug.LogWarning($"💥 {playerCombatState.name} has dropped to 0 HP and is DYING!");
+                }
+            }
+            else
+            {
+                Debug.Log("💨 MISS! You dodged the opportunity attack.");
             }
         }
 
@@ -1144,30 +1320,88 @@ namespace Avantris
                 return;
             }
 
-            int dist = Mathf.Max(
-                Mathf.Abs(playerCombatState.gridPosition.x - monsterCombatState.gridPosition.x),
-                Mathf.Max(
-                    Mathf.Abs(playerCombatState.gridPosition.y - monsterCombatState.gridPosition.y),
-                    Mathf.Abs(playerCombatState.gridPosition.z - monsterCombatState.gridPosition.z)
-                )
-            );
+            float distToMonster = monsterTransform != null ? Vector3.Distance(transform.position, monsterTransform.position) : 999f;
+            List<Vector3Int> reachCells = combatSystem != null ? combatSystem.CalculateAoE(AbilityAoEShape.Blast, playerCombatState.gridPosition, 2) : new List<Vector3Int>();
+            bool monsterInReach = (distToMonster <= 2.5f) ||
+                (combatSystem != null && monsterTransform != null && combatSystem.IsTargetIntersectingCells(monsterTransform.position, 0.75f, 2.0f, reachCells));
 
-            if (dist > 1)
+            if (!monsterInReach)
             {
-                Debug.LogWarning("[Combat] Target is too far for melee strike!");
+                Debug.LogWarning($"[Combat] Target is too far for melee strike ({distToMonster:F1}m away)! Use WASD to move closer (Melee reach is 2.5m / 2 grid cells).");
                 return;
             }
 
             playerHasAction = false;
-            homePosition = transform.position;
-            // Target position is closest adjacent spot in 3D
-            targetPosition = combatSystem.GridToWorld(monsterCombatState.gridPosition + new Vector3Int(
-                Mathf.Clamp(playerCombatState.gridPosition.x - monsterCombatState.gridPosition.x, -1, 1),
-                Mathf.Clamp(playerCombatState.gridPosition.y - monsterCombatState.gridPosition.y, -1, 1),
-                Mathf.Clamp(playerCombatState.gridPosition.z - monsterCombatState.gridPosition.z, -1, 1)
-            ));
             
-            currentCombatStep = CombatStep.MovingToTarget;
+            // Turn to face monster
+            if (monsterTransform != null)
+            {
+                Vector3 directionToMonster = (monsterTransform.position - transform.position);
+                directionToMonster.y = 0;
+                if (directionToMonster.magnitude > 0.05f)
+                {
+                    transform.rotation = Quaternion.LookRotation(directionToMonster.normalized);
+                }
+            }
+
+            // Play strike animation
+            if (animator != null)
+            {
+                animator.SetTrigger("ThrowTrigger");
+            }
+
+            // Set brief visual follow-through
+            currentCombatStep = CombatStep.Striking;
+            combatTimer = 0.35f;
+
+            // Attack roll calculation in 3D with QTE modifiers
+            int roll = 0;
+            bool isCrit = false;
+            int bonus = Mathf.FloorToInt((playerCombatState.stats.strength - 10) / 2f);
+            bool hit = false;
+
+            if (currentQteResult == QteResult.Perfect)
+            {
+                hit = true;
+                isCrit = true;
+                Debug.Log("🎯 PERFECT TIMING! Slashing strike is a guaranteed Critical Hit!");
+            }
+            else if (currentQteResult == QteResult.NormalSuccess)
+            {
+                bonus += 2;
+                hit = combatSystem.PerformAttackRoll(playerCombatState, monsterCombatState, bonus, RollModifiers.None, out roll, out isCrit);
+                Debug.Log($"[QTE Attack Boost] Timing check succeeded! +2 to hit. Hit? {hit}");
+            }
+            else // QteResult.Fail
+            {
+                hit = false;
+                playerHasReaction = false; // lost reaction balance
+                Debug.LogWarning("💥 [QTE Ruthless Fail] Mistimed Slash! Auto-miss and lost Reaction balance until next turn!");
+            }
+
+            if (hit)
+            {
+                // 1d8 weapon damage (double dice count if critical hit)
+                int diceCount = isCrit ? 2 : 1;
+                int dmg = 0;
+                for (int i = 0; i < diceCount; i++) dmg += UnityEngine.Random.Range(1, 9);
+                dmg += bonus;
+
+                // Apply QTE decay factor and speed bonus multiplier
+                dmg = Mathf.Max(1, Mathf.RoundToInt(dmg * qteDecayMultiplier * qteSpeedBonusMultiplier));
+
+                monsterCombatState.currentHP = Mathf.Max(0, monsterCombatState.currentHP - dmg);
+                Debug.Log($"[Strike] {(isCrit ? "CRITICAL HIT! " : "")}Dealt {dmg} damage to {monsterCombatState.name} (Time-Decay: {qteDecayMultiplier:F2}x)! (HP: {monsterCombatState.currentHP}/{monsterCombatState.maxHP})");
+                
+                if (monsterCombatState.currentHP <= 0)
+                {
+                    ResolveCombatVictory();
+                }
+            }
+            else
+            {
+                Debug.Log($"[Strike] MISS! {monsterCombatState.name} dodges.");
+            }
         }
 
         private void TryPlayerCastSpell()
@@ -1181,7 +1415,7 @@ namespace Avantris
             playerHasAction = false;
             if (animator != null) animator.SetTrigger("ThrowTrigger"); // play casting animation
 
-            // Spell Range Check: Blast spell with range 6, DC 13
+            // Spell Range & Partial Cell Overlap Check:
             int dist = Mathf.Max(
                 Mathf.Abs(playerCombatState.gridPosition.x - monsterCombatState.gridPosition.x),
                 Mathf.Max(
@@ -1190,7 +1424,10 @@ namespace Avantris
                 )
             );
 
-            if (dist <= 6)
+            bool monsterInSpellArea = (dist <= 6) ||
+                (combatSystem != null && monsterTransform != null && combatSystem.IsTargetIntersectingCells(monsterTransform.position, 0.75f, 2.0f, highlightedCells));
+
+            if (monsterInSpellArea)
             {
                 // Check 3D Line of Sight
                 if (!combatSystem.HasLineOfSight(playerCombatState.gridPosition, monsterCombatState.gridPosition))
@@ -1264,9 +1501,16 @@ namespace Avantris
                 Debug.LogWarning("[Combat] No Action remaining to Dash!");
                 return;
             }
+            if (playerHasDashedThisTurn)
+            {
+                Debug.LogWarning("[Combat] Already used Dash this turn!");
+                return;
+            }
             playerHasAction = false;
-            playerRemainingMovement += movementLimitPerTurn;
-            Debug.Log($"[Action] Cast Dash! Added {movementLimitPerTurn} movement points.");
+            playerHasDashedThisTurn = true;
+            playerRemainingMovement += playerBaseMovementPool;
+            playerRemainingMovementDistance += playerBaseMovementDistance;
+            Debug.Log($"⚡ [Action] Cast Dash! Added {playerBaseMovementDistance:F1}m ({Mathf.RoundToInt(playerBaseMovementDistance * 3.28f)} ft) to your movement allowance.");
         }
 
         private void TryPlayerInteract()
@@ -1304,53 +1548,83 @@ namespace Avantris
             Debug.Log("💨 DISENGAGE! Your movement won't provoke opportunity attacks this turn.");
         }
 
+        private bool isMonsterActionTaken = false;
+        private float monsterTurnMovementRemaining = 4.0f;
+
         private void EndPlayerTurn()
         {
+            isMonsterActionTaken = false;
+            monsterTurnMovementRemaining = 4.0f;
             combatSystem.NextTurn();
         }
 
         private void ExecuteMonsterTurnAI()
         {
-            // Monster moves closer in 3D
-            Vector3Int monsterPos = monsterCombatState.gridPosition;
-            Vector3Int playerPos = playerCombatState.gridPosition;
+            if (monsterTransform == null) return;
+            if (activeQteType != QteType.None || isQteInPrepPhase || isQteResolutionPending) return;
 
-            int stepX = Mathf.Clamp(playerPos.x - monsterPos.x, -1, 1);
-            int stepY = Mathf.Clamp(playerPos.y - monsterPos.y, -1, 1);
-            int stepZ = Mathf.Clamp(playerPos.z - monsterPos.z, -1, 1);
-
-            int dist = Mathf.Max(
-                Mathf.Abs(playerPos.x - monsterPos.x),
-                Mathf.Max(
-                    Mathf.Abs(playerPos.y - monsterPos.y),
-                    Mathf.Abs(playerPos.z - monsterPos.z)
-                )
-            );
-
-            if (dist > 1)
+            if (isMonsterActionTaken)
             {
-                // Move 1 step closer
-                monsterCombatState.gridPosition += new Vector3Int(stepX, stepY, stepZ);
-                if (monsterTransform != null)
-                {
-                    monsterTransform.position = combatSystem.GridToWorld(monsterCombatState.gridPosition);
-                }
-                Debug.Log($"[Monster AI] Chuckles moves to grid coordinates [{monsterCombatState.gridPosition.x}, {monsterCombatState.gridPosition.y}, {monsterCombatState.gridPosition.z}].");
+                isMonsterActionTaken = false;
+                combatSystem.NextTurn();
+                ResetPlayerTurnPools();
+                return;
             }
-            else
+
+            float dist = Vector3.Distance(monsterTransform.position, transform.position);
+
+            if (dist > 2.5f && monsterTurnMovementRemaining > 0.05f)
             {
-                // Launch defensive QTE (Active Block/Parry) for the player
+                Vector3 toPlayer = (transform.position - monsterTransform.position);
+                toPlayer.y = 0;
+                float moveDist = Mathf.Min(monsterTurnMovementRemaining, 3.5f * Time.deltaTime * 3f);
+                Vector3 step = toPlayer.normalized * moveDist;
+                monsterTransform.position += step;
+                monsterTurnMovementRemaining -= moveDist;
+
+                if (toPlayer.magnitude > 0.1f)
+                {
+                    monsterTransform.rotation = Quaternion.Slerp(monsterTransform.rotation, Quaternion.LookRotation(toPlayer.normalized), Time.deltaTime * 8f);
+                }
+
+                if (combatSystem != null) monsterCombatState.gridPosition = combatSystem.WorldToGrid(monsterTransform.position);
+                dist = Vector3.Distance(monsterTransform.position, transform.position);
+            }
+
+            if (dist <= 2.5f)
+            {
+                Vector3 toPlayer = (transform.position - monsterTransform.position);
+                toPlayer.y = 0;
+                if (toPlayer.magnitude > 0.05f) monsterTransform.rotation = Quaternion.LookRotation(toPlayer.normalized);
+
+                isMonsterActionTaken = true;
                 StartMonsterClawDefensiveQte();
+            }
+            else if (monsterTurnMovementRemaining <= 0.05f)
+            {
+                Debug.Log($"[Monster AI] {monsterCombatState.name} moved closer ({dist:F1}m). Ending monster turn.");
+                isMonsterActionTaken = false;
+                combatSystem.NextTurn();
+                ResetPlayerTurnPools();
             }
         }
 
         private void ResolveCombatVictory()
         {
             isGridCombatActive = false;
+            isCombatIntroActive = false;
+            isQteInPrepPhase = false;
             SetControlsEnabled(true);
             Cursor.lockState = CursorLockMode.Locked; // Restore standard locked cursor
+            Cursor.visible = false;
             Debug.Log($"🏆 VICTORY! {monsterCombatState.name} has been defeated on the 3D grid!");
             
+            var playerRend = GetComponent<MeshRenderer>();
+            if (playerRend != null)
+            {
+                playerRend.enabled = true; // Restore free-roam visual
+            }
+
             if (activeMonsterEncounter != null)
             {
                 activeMonsterEncounter.gameObject.SetActive(false); // Disable defeated monster
@@ -1360,10 +1634,19 @@ namespace Avantris
         private void ResolveCombatDefeat()
         {
             isGridCombatActive = false;
+            isCombatIntroActive = false;
+            isQteInPrepPhase = false;
             SetControlsEnabled(true);
             Cursor.lockState = CursorLockMode.Locked; // Restore standard locked cursor
+            Cursor.visible = false;
             Debug.LogWarning("💀 DEFEAT! You have fallen in 3D combat.");
             
+            var playerRend = GetComponent<MeshRenderer>();
+            if (playerRend != null)
+            {
+                playerRend.enabled = true; // Restore free-roam visual
+            }
+
             // Teleport player back to the beginning starting zone
             ZoneManager zm = FindObjectOfType<ZoneManager>();
             if (zm != null)
@@ -1405,127 +1688,389 @@ namespace Avantris
         
         void OnGUI()
         {
-            if (!isGridCombatActive) return;
+            // If in free-roam mode, draw quick toast when grid is toggled via [G]
+            if (!isGridCombatActive)
+            {
+                if (combatActionToastTimer > 0f)
+                {
+                    float tw = 380f;
+                    float th = 34f;
+                    float tx = (Screen.width - tw) / 2f;
+                    float ty = 20f;
+                    GUI.color = new Color(0.06f, 0.08f, 0.12f, 0.95f);
+                    GUI.DrawTexture(new Rect(tx, ty, tw, th), Texture2D.whiteTexture);
+                    GUI.color = new Color(0.25f, 0.80f, 1.0f, 0.95f);
+                    GUI.DrawTexture(new Rect(tx, ty + th - 2.5f, tw, 2.5f), Texture2D.whiteTexture);
+                    GUI.color = Color.white;
+                    GUIStyle toastStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, richText = true, fontSize = 12, fontStyle = FontStyle.Bold };
+                    GUI.Label(new Rect(tx, ty, tw, th), combatActionToastMessage, toastStyle);
+                }
+                return;
+            }
 
-            // Draw QTE overlay if active
+            // 1. Draw Combat Intro overlay if active
+            if (isCombatIntroActive)
+            {
+                DrawCombatIntroOverlay();
+                return;
+            }
+
+            // 2. Draw QTE overlay if active
             if (activeQteType != QteType.None)
             {
                 DrawActiveQteInterface();
+                return; // Exclusively render QTE interface during active reflex events, prevent bottom panel overlap!
             }
 
-            // Draw Target Aiming overlay if active
+            // 3. Draw Target Aiming overlay if active
             if (isAimingAttack)
             {
                 DrawAimingOverlayInterface();
+                return; // Exclusively render Target Aiming modal, never overlapping with bottom action bar!
             }
 
             // Display RPG combat stats panel at the bottom center of the screen
             float screenWidth = Screen.width;
             float screenHeight = Screen.height;
-            float panelWidth = 600f;
-            float panelHeight = 175f;
+            float panelWidth = Mathf.Min(880f, screenWidth - 16f);
+            float panelHeight = 270f;
             float startX = (screenWidth - panelWidth) / 2f;
-            float startY = screenHeight - panelHeight - 20f;
+            float startY = Mathf.Max(6f, screenHeight - panelHeight - 12f);
 
-            GUI.Box(new Rect(startX, startY, panelWidth, panelHeight), "🛡️ Legends of Avantris: D&D Grid Combat");
-            if (GUI.Button(new Rect(startX + panelWidth - 165f, startY + 2f, 160f, 20f), $"Grid Mode: {currentGridMode} (G)"))
+            // 1. Dark semi-transparent panel background with deep charcoal blue gradient
+            GUI.color = new Color(0.05f, 0.07f, 0.11f, 0.96f);
+            GUI.DrawTexture(new Rect(startX, startY, panelWidth, panelHeight), Texture2D.whiteTexture);
+
+            // 2. High-contrast metallic outer border
+            GUI.color = new Color(0.35f, 0.45f, 0.60f, 0.95f);
+            GUI.DrawTexture(new Rect(startX, startY, panelWidth, 2f), Texture2D.whiteTexture); // top
+            GUI.DrawTexture(new Rect(startX, startY + panelHeight - 2f, panelWidth, 2f), Texture2D.whiteTexture); // bottom
+            GUI.DrawTexture(new Rect(startX, startY, 2f, panelHeight), Texture2D.whiteTexture); // left
+            GUI.DrawTexture(new Rect(startX + panelWidth - 2f, startY, 2f, panelHeight), Texture2D.whiteTexture); // right
+            GUI.color = Color.white;
+
+            // Header title row
+            GUIStyle headerStyle = new GUIStyle(GUI.skin.label) { richText = true, fontSize = 12, fontStyle = FontStyle.Bold };
+            GUI.Label(new Rect(startX + 14f, startY + 5f, 500f, 22f), "🛡️ <color=#f8fafc><b>LEGENDS OF AVANTRIS</b></color> <color=#94a3b8>| D&D 5e Tactical Combat System</color>", headerStyle);
+
+            bool isGridActive = (currentGridMode == GridVisibilityMode.All || isWorldGridToggled);
+            string gridBtnText = isGridActive ? "🌐 Grid: <color=#4ade80><b>ON</b></color> [G]" : "🌐 Grid: <color=#94a3b8>OFF</color> [G]";
+            GUIStyle gridBtnStyle = new GUIStyle(GUI.skin.button) { richText = true, fontSize = 11 };
+            if (GUI.Button(new Rect(startX + panelWidth - 175f, startY + 4f, 160f, 22f), gridBtnText, gridBtnStyle))
             {
-                currentGridMode = (GridVisibilityMode)(((int)currentGridMode + 1) % 3);
+                isWorldGridToggled = !isWorldGridToggled;
+                currentGridMode = isWorldGridToggled ? GridVisibilityMode.All : GridVisibilityMode.None;
             }
 
-            // Player Stats Area
-            GUI.Label(new Rect(startX + 20f, startY + 30f, 250f, 25f), $"<strong>Hero:</strong> {playerCombatState.name}");
-            if (playerCombatState.isDying)
+            // Distance calculation to monster
+            float distToMonster = monsterTransform != null ? Vector3.Distance(transform.position, monsterTransform.position) : 999f;
+            bool isMeleeReach = distToMonster <= 2.5f;
+            var activeUnit = combatSystem != null ? combatSystem.GetActiveCombatant() : null;
+
+            // 3. DYNAMIC "WHAT TO DO NEXT" GUIDANCE BANNER
+            float bannerX = startX + 12f;
+            float bannerY = startY + 28f;
+            float bannerW = panelWidth - 24f;
+            float bannerH = 44f;
+
+            Color bannerBg;
+            Color bannerBorder;
+            string bannerText = "";
+
+            if (combatActionToastTimer > 0f)
             {
-                GUI.Label(new Rect(startX + 20f, startY + 55f, 250f, 25f), $"❤️ <strong>HP:</strong> 0 / {playerCombatState.maxHP} <color=red>[DYING]</color>");
-                GUI.Label(new Rect(startX + 20f, startY + 80f, 290f, 25f), $"💀 <strong>Death Saves:</strong> Succ: {playerCombatState.deathSaveSuccesses}/3 | Fail: {playerCombatState.deathSaveFailures}/3");
+                // Immediate feedback alert
+                bannerBg = new Color(0.28f, 0.06f, 0.08f, 0.98f);
+                bannerBorder = new Color(1.0f, 0.30f, 0.30f, 1.0f);
+                bannerText = combatActionToastMessage;
             }
-            else if (playerCombatState.isStable)
+            else if (activeUnit == null || !activeUnit.isPlayerControlled)
             {
-                GUI.Label(new Rect(startX + 20f, startY + 55f, 250f, 25f), $"❤️ <strong>HP:</strong> 0 / {playerCombatState.maxHP} <color=yellow>[STABLE]</color>");
-                GUI.Label(new Rect(startX + 20f, startY + 80f, 290f, 25f), $"💤 <strong>Stable & Unconscious</strong>");
+                // Enemy Turn
+                bannerBg = new Color(0.24f, 0.05f, 0.06f, 0.98f);
+                bannerBorder = new Color(0.95f, 0.35f, 0.35f, 1.0f);
+                string enemyName = activeUnit != null ? activeUnit.name : "Enemy";
+                bannerText = $"⚔️ <color=#f87171><b>ENEMY TURN:</b></color> {enemyName} is preparing an attack! Stay alert to defend with <b>[Space]</b> when timing begins!";
+            }
+            else if (playerCombatState != null && playerCombatState.isDying)
+            {
+                bannerBg = new Color(0.32f, 0.04f, 0.04f, 0.98f);
+                bannerBorder = new Color(1.0f, 0.25f, 0.25f, 1.0f);
+                bannerText = "💀 <color=#f87171><b>CRITICAL: YOU ARE UNCONSCIOUS & DYING!</b></color> Press <b>[Space]</b> to roll a Death Saving Throw!";
+            }
+            else if (playerCombatState != null && playerCombatState.isStable)
+            {
+                bannerBg = new Color(0.22f, 0.17f, 0.04f, 0.98f);
+                bannerBorder = new Color(1.0f, 0.80f, 0.25f, 1.0f);
+                bannerText = "💤 <color=#fbbf24><b>STABILIZED:</b></color> You are stable but unconscious. Press <b>[Space]</b> to pass turn.";
+            }
+            else if (playerHasAction)
+            {
+                if (isMeleeReach)
+                {
+                    bannerBg = new Color(0.04f, 0.20f, 0.09f, 0.98f);
+                    bannerBorder = new Color(0.25f, 0.92f, 0.45f, 1.0f);
+                    bannerText = $"⚔️ <color=#4ade80><b>READY TO STRIKE:</b></color> Target in Melee Reach ({distToMonster:F1}m)! Press <b>[1] Strike</b> or <b>[2] Spell</b>. <b>[4] Taunt</b> is ready as Bonus Action!";
+                }
+                else if (playerRemainingMovementDistance > 0.5f)
+                {
+                    bannerBg = new Color(0.04f, 0.16f, 0.24f, 0.98f);
+                    bannerBorder = new Color(0.18f, 0.82f, 1.0f, 1.0f);
+                    bannerText = $"🏃 <color=#38bdf8><b>MOVE CLOSER:</b></color> Target is {distToMonster:F1}m away (Reach: 2.5m). Walk closer with <b>WASD</b> ({playerRemainingMovementDistance:F1}m left) to Strike, or cast <b>[2] Spell</b> from distance!";
+                }
+                else
+                {
+                    bannerBg = new Color(0.18f, 0.09f, 0.24f, 0.98f);
+                    bannerBorder = new Color(0.82f, 0.50f, 1.0f, 1.0f);
+                    bannerText = $"🔮 <color=#c084fc><b>OUT OF MOVEMENT:</b></color> Cast <b>[2] Spell</b> from range (Range 6), press <b>[5] Dash</b> to spend Action for +{playerBaseMovementDistance:F1}m movement, or <b>[Space] End Turn</b>.";
+                }
+            }
+            else if (playerHasBonusAction)
+            {
+                bannerBg = new Color(0.20f, 0.07f, 0.25f, 0.98f);
+                bannerBorder = new Color(0.90f, 0.42f, 1.0f, 1.0f);
+                bannerText = $"✨ <color=#e879f9><b>BONUS ACTION READY:</b></color> Main Action used! Press <b>[4] Taunt</b>, maneuver with <b>WASD</b> ({playerRemainingMovementDistance:F1}m remaining), or press <b>[Space] End Turn</b>.";
+            }
+            else if (playerRemainingMovementDistance > 1.0f)
+            {
+                bannerBg = new Color(0.09f, 0.14f, 0.20f, 0.98f);
+                bannerBorder = new Color(0.45f, 0.68f, 0.95f, 1.0f);
+                bannerText = $"👟 <color=#93c5fd><b>REPOSITION:</b></color> Actions used. You have {playerRemainingMovementDistance:F1}m movement left to position safely with <b>WASD</b>. Press <b>[Space] End Turn</b> when finished.";
             }
             else
             {
-                GUI.Label(new Rect(startX + 20f, startY + 55f, 250f, 25f), $"❤️ <strong>HP:</strong> {playerCombatState.currentHP} / {playerCombatState.maxHP}");
-                GUI.Label(new Rect(startX + 20f, startY + 80f, 250f, 25f), $"🏃 <strong>Movement:</strong> {playerRemainingMovement} tiles");
+                bannerBg = new Color(0.04f, 0.20f, 0.09f, 0.98f);
+                bannerBorder = new Color(0.25f, 0.92f, 0.45f, 1.0f);
+                bannerText = "✅ <color=#34d399><b>TURN COMPLETE:</b></color> All actions and movement used. Press <b>[Space]</b> or click <b>[Space] End Turn</b> to proceed!";
             }
-            GUI.Label(new Rect(startX + 20f, startY + 105f, 250f, 25f), $"⚡ <strong>Action:</strong> {(playerHasAction ? "Available" : "Used")} | <strong>Reaction:</strong> {(playerHasReaction ? "Avail" : "Used")}");
 
-            // Opponent Stats Area (Monster Hunter style - words and behavioral cues only, no raw HP)
-            GUI.Label(new Rect(startX + 320f, startY + 30f, 250f, 25f), $"<strong>Target:</strong> {monsterCombatState.name}");
-            GUI.Label(new Rect(startX + 320f, startY + 55f, 275f, 25f), $"🩺 <strong>State:</strong> {GetMonsterVisualCondition(monsterCombatState)}");
-            GUI.Label(new Rect(startX + 320f, startY + 80f, 250f, 25f), $"🛡️ <strong>Armor Class:</strong> {monsterCombatState.armorClass}");
+            // Draw Guidance Banner background & border
+            GUI.color = bannerBg;
+            GUI.DrawTexture(new Rect(bannerX, bannerY, bannerW, bannerH), Texture2D.whiteTexture);
+            GUI.color = bannerBorder;
+            GUI.DrawTexture(new Rect(bannerX, bannerY, bannerW, 2f), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(bannerX, bannerY + bannerH - 2f, bannerW, 2f), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(bannerX, bannerY, 2f, bannerH), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(bannerX + bannerW - 2f, bannerY, 2f, bannerH), Texture2D.whiteTexture);
+            GUI.color = Color.white;
 
-            // Active Turn & State Notifications
-            var activeUnit = combatSystem.GetActiveCombatant();
-            if (activeUnit != null)
+            GUIStyle bannerStyle = new GUIStyle(GUI.skin.label) { richText = true, fontSize = 13, alignment = TextAnchor.MiddleLeft };
+            GUI.Label(new Rect(bannerX + 12f, bannerY + 2f, bannerW - 24f, bannerH - 4f), bannerText, bannerStyle);
+
+            // 4. HERO & OPPONENT STATS + ACTION ECONOMY PILLS
+            float statsY = startY + 78f;
+
+            // Left: Player stats
+            float maxDist = playerBaseMovementDistance * (playerHasDashedThisTurn ? 2 : 1);
+            int ftRemaining = Mathf.RoundToInt(playerRemainingMovementDistance * 3.28f);
+            string dashTag = playerHasDashedThisTurn ? " <color=#38bdf8>[DASHED]</color>" : "";
+
+            GUI.Label(new Rect(startX + 14f, statsY, 410f, 22f), $"❤️ <b>Hero:</b> {playerCombatState.name} | HP: <b>{playerCombatState.currentHP}/{playerCombatState.maxHP}</b> | AC: <b>{playerCombatState.armorClass}</b>", headerStyle);
+
+            // Movement gauge bar
+            float moveBarX = startX + 14f;
+            float moveBarY = statsY + 23f;
+            float moveBarW = 180f;
+            float moveBarH = 13f;
+            float moveRatio = maxDist > 0f ? Mathf.Clamp01(playerRemainingMovementDistance / maxDist) : 0f;
+
+            GUI.color = new Color(0.12f, 0.16f, 0.22f, 0.9f);
+            GUI.DrawTexture(new Rect(moveBarX, moveBarY, moveBarW, moveBarH), Texture2D.whiteTexture);
+            GUI.color = moveRatio > 0.3f ? new Color(0.18f, 0.82f, 0.95f, 0.95f) : new Color(0.95f, 0.65f, 0.15f, 0.95f);
+            GUI.DrawTexture(new Rect(moveBarX + 1f, moveBarY + 1f, (moveBarW - 2f) * moveRatio, moveBarH - 2f), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+
+            GUI.Label(new Rect(moveBarX + moveBarW + 8f, moveBarY - 3f, 215f, 20f), $"🏃 {playerRemainingMovementDistance:F1}/{maxDist:F1}m ({ftRemaining}ft){dashTag}", headerStyle);
+
+            // Action Economy Badges (Pills)
+            float pillY = statsY + 41f;
+            void DrawEconomyPill(Rect r, string label, bool isAvailable, Color activeCol)
             {
-                GUI.color = activeUnit.isPlayerControlled ? Color.green : Color.red;
-                string statusFlags = "";
-                if (playerIsDodging) statusFlags += " [DODGING]";
-                if (playerIsDisengaged) statusFlags += " [DISENGAGED]";
-                GUI.Label(new Rect(startX + 320f, startY + 105f, 250f, 25f), $"📣 <strong>Active Turn:</strong> {activeUnit.name}{statusFlags}");
+                Color bg = isAvailable ? new Color(activeCol.r * 0.25f, activeCol.g * 0.25f, activeCol.b * 0.25f, 0.92f) : new Color(0.14f, 0.08f, 0.08f, 0.88f);
+                Color border = isAvailable ? activeCol : new Color(0.65f, 0.25f, 0.25f, 0.75f);
+                GUI.color = bg;
+                GUI.DrawTexture(r, Texture2D.whiteTexture);
+                GUI.color = border;
+                GUI.DrawTexture(new Rect(r.x, r.y, r.width, 1.5f), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(r.x, r.y + r.height - 1.5f, r.width, 1.5f), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(r.x, r.y, 1.5f, r.height), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(r.x + r.width - 1.5f, r.y, 1.5f, r.height), Texture2D.whiteTexture);
                 GUI.color = Color.white;
+
+                string badgeText = isAvailable ? $"<color=#{ColorUtility.ToHtmlStringRGB(activeCol)}><b>{label}: READY</b></color>" : $"<color=#f87171><b>{label}: USED</b></color>";
+                GUIStyle pillStyle = new GUIStyle(GUI.skin.label) { richText = true, fontSize = 11, alignment = TextAnchor.MiddleCenter };
+                GUI.Label(r, badgeText, pillStyle);
             }
 
-            // Clickable Action Buttons (D&D 5e Combat Turn menu)
-            if (activeUnit != null && activeUnit.isPlayerControlled && currentCombatStep == CombatStep.Idle && !isMovingToGridTile)
+            DrawEconomyPill(new Rect(startX + 14f, pillY, 130f, 23f), "⚡ Action", playerHasAction, new Color(0.25f, 0.90f, 0.45f));
+            DrawEconomyPill(new Rect(startX + 150f, pillY, 135f, 23f), "✨ Bonus Act", playerHasBonusAction, new Color(0.85f, 0.40f, 0.95f));
+            DrawEconomyPill(new Rect(startX + 291f, pillY, 135f, 23f), "🛡️ Reaction", playerHasReaction, new Color(0.25f, 0.80f, 0.95f));
+
+            // Right: Opponent stats
+            float rightX = startX + 440f;
+            GUI.Label(new Rect(rightX, statsY, 420f, 22f), $"🎯 <b>Target:</b> {monsterCombatState.name} | Distance: <b>{distToMonster:F1}m</b>", headerStyle);
+            GUI.Label(new Rect(rightX, statsY + 21f, 420f, 22f), $"🩺 <b>State:</b> {GetMonsterVisualCondition(monsterCombatState)}", headerStyle);
+            string reachStatus = isMeleeReach ? "<color=#4ade80>● In Melee Reach (2.5m)</color>" : $"<color=#fbbf24>○ Walk {distToMonster - 2.5f:F1}m closer for Melee</color>";
+            GUI.Label(new Rect(rightX, statsY + 42f, 420f, 22f), $"🛡️ <b>AC:</b> {monsterCombatState.armorClass} | {reachStatus}", headerStyle);
+
+            // 5. ACTION CARDS / DYING ACTIONS
+            float cardY = startY + 156f;
+            float cardH = 92f;
+
+            if (activeUnit != null && activeUnit.isPlayerControlled)
             {
                 if (activeUnit.isDying)
                 {
-                    if (GUI.Button(new Rect(startX + 15f, startY + 135f, 150f, 22f), "💀 Roll Death Save"))
+                    if (GUI.Button(new Rect(startX + 14f, cardY + 20f, 380f, 44f), "💀 [Space] ROLL DEATH SAVING THROW (3 Succ = Stabilize, 3 Fail = Death)"))
                     {
                         int rolledDeathSave;
                         combatSystem.PerformDeathSavingThrow(activeUnit, out rolledDeathSave);
-                        if (activeUnit.isDead)
-                        {
-                            ResolveCombatDefeat();
-                        }
-                        else
-                        {
-                            EndPlayerTurn();
-                        }
+                        if (activeUnit.isDead) ResolveCombatDefeat();
+                        else EndPlayerTurn();
                     }
                 }
                 else if (activeUnit.isStable)
                 {
-                    if (GUI.Button(new Rect(startX + 15f, startY + 135f, 150f, 22f), "💤 Pass Turn (Stable)"))
+                    if (GUI.Button(new Rect(startX + 14f, cardY + 20f, 380f, 44f), "💤 [Space] PASS TURN (Stabilized)"))
                     {
                         EndPlayerTurn();
                     }
                 }
                 else
                 {
-                    if (GUI.Button(new Rect(startX + 15f, startY + 135f, 70f, 22f), "Strike"))
+                    // Helper to draw an unmistakable high-contrast action card
+                    bool DrawActionCard(Rect r, int index, string hotkey, string name, string subBadge, bool isUsable, Color accentCol, bool isHighlight = false)
+                    {
+                        bool isHover = r.Contains(Event.current.mousePosition);
+                        bool isSelected = (selectedActionButtonIndex == index);
+
+                        Color bgCol;
+                        Color borderCol;
+
+                        if (!isUsable)
+                        {
+                            bgCol = new Color(0.08f, 0.09f, 0.12f, 0.88f);
+                            borderCol = new Color(0.42f, 0.22f, 0.22f, 0.68f);
+                        }
+                        else if (isHighlight || isSelected)
+                        {
+                            bgCol = new Color(accentCol.r * 0.35f + 0.08f, accentCol.g * 0.35f + 0.08f, accentCol.b * 0.35f + 0.08f, 0.98f);
+                            borderCol = isSelected ? Color.yellow : accentCol;
+                        }
+                        else
+                        {
+                            bgCol = new Color(accentCol.r * 0.18f + 0.05f, accentCol.g * 0.18f + 0.05f, accentCol.b * 0.18f + 0.05f, 0.94f);
+                            borderCol = isHover ? Color.white : accentCol;
+                        }
+
+                        // Background
+                        GUI.color = bgCol;
+                        GUI.DrawTexture(r, Texture2D.whiteTexture);
+
+                        // 4-side borders
+                        float borderThickness = (isSelected || isHighlight) ? 2.5f : 1.8f;
+                        GUI.color = borderCol;
+                        GUI.DrawTexture(new Rect(r.x, r.y, r.width, borderThickness), Texture2D.whiteTexture);
+                        GUI.DrawTexture(new Rect(r.x, r.y + r.height - borderThickness, r.width, borderThickness), Texture2D.whiteTexture);
+                        GUI.DrawTexture(new Rect(r.x, r.y, borderThickness, r.height), Texture2D.whiteTexture);
+                        GUI.DrawTexture(new Rect(r.x + r.width - borderThickness, r.y, borderThickness, r.height), Texture2D.whiteTexture);
+                        GUI.color = Color.white;
+
+                        // Content text
+                        int calcTitleSize = (name.Length + hotkey.Length > 8) ? 11 : 12;
+                        GUIStyle titleStyle = new GUIStyle(GUI.skin.label) { richText = true, fontSize = calcTitleSize, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+                        GUIStyle badgeStyle = new GUIStyle(GUI.skin.label) { richText = true, fontSize = 10, fontStyle = FontStyle.Normal, alignment = TextAnchor.MiddleCenter };
+
+                        string titleText = isUsable ? $"<color=#ffffff><b>{hotkey}</b> {name}</color>" : $"<color=#64748b><s>{hotkey} {name}</s></color>";
+                        GUI.Label(new Rect(r.x, r.y + 8f, r.width, 24f), titleText, titleStyle);
+                        GUI.Label(new Rect(r.x, r.y + 36f, r.width, 48f), subBadge, badgeStyle);
+
+                        // Transparent click target button
+                        if (GUI.Button(r, "", GUIStyle.none))
+                        {
+                            selectedActionButtonIndex = index;
+                            if (!isUsable)
+                            {
+                                ExecuteActionButtonByIndex(index); // Triggers appropriate toast feedback!
+                                return false;
+                            }
+                            return true;
+                        }
+                        return false;
+                    }
+
+                    float gap = 6f;
+                    float cardW = Mathf.Floor((panelWidth - 24f - (gap * 7f)) / 8f);
+                    float curX = startX + 12f;
+
+                    // 1. Strike
+                    string strikeSub = !playerHasAction ? "<color=#ef4444>SPENT ❌\nAction Used</color>" :
+                        (isMeleeReach ? "<color=#4ade80>READY ⚔️\nIn Reach</color>" : $"<color=#fbbf24>READY 🚶\n{distToMonster:F1}m Away</color>");
+                    Color strikeCol = !playerHasAction ? Color.gray : (isMeleeReach ? new Color(0.25f, 0.85f, 0.40f) : new Color(0.95f, 0.65f, 0.20f));
+                    if (DrawActionCard(new Rect(curX, cardY, cardW, cardH), 0, "[1]", "STRIKE", strikeSub, playerHasAction, strikeCol, playerHasAction && isMeleeReach))
                     {
                         EnterAimingMode("Strike");
                     }
-                    if (GUI.Button(new Rect(startX + 90f, startY + 135f, 80f, 22f), "Cast Spell"))
+                    curX += cardW + gap;
+
+                    // 2. Spell
+                    string spellSub = !playerHasAction ? "<color=#ef4444>SPENT ❌\nAction Used</color>" : "<color=#38bdf8>READY 🔮\nRange 6</color>";
+                    if (DrawActionCard(new Rect(curX, cardY, cardW, cardH), 1, "[2]", "SPELL", spellSub, playerHasAction, new Color(0.15f, 0.75f, 0.95f), playerHasAction && !isMeleeReach))
                     {
                         EnterAimingMode("Spell");
                     }
-                    if (GUI.Button(new Rect(startX + 175f, startY + 135f, 75f, 22f), "Cast Buff"))
+                    curX += cardW + gap;
+
+                    // 3. Buff
+                    string buffSub = !playerHasAction ? "<color=#ef4444>SPENT ❌\nAction Used</color>" : "<color=#4ade80>READY 🛡️\nSelf Aura</color>";
+                    if (DrawActionCard(new Rect(curX, cardY, cardW, cardH), 2, "[3]", "BUFF", buffSub, playerHasAction, new Color(0.20f, 0.85f, 0.50f)))
                     {
                         EnterAimingMode("Buff");
                     }
-                    if (GUI.Button(new Rect(startX + 255f, startY + 135f, 65f, 22f), "Taunt"))
+                    curX += cardW + gap;
+
+                    // 4. Taunt (Bonus Action)
+                    string tauntSub = !playerHasBonusAction ? "<color=#ef4444>SPENT ❌\nBonus Used</color>" : "<color=#c084fc>READY ✨\nBonus Action</color>";
+                    if (DrawActionCard(new Rect(curX, cardY, cardW, cardH), 3, "[4]", "TAUNT", tauntSub, playerHasBonusAction, new Color(0.75f, 0.35f, 0.95f), !playerHasAction && playerHasBonusAction))
                     {
                         EnterAimingMode("Taunt");
                     }
-                    if (GUI.Button(new Rect(startX + 325f, startY + 135f, 50f, 22f), "Dash"))
+                    curX += cardW + gap;
+
+                    // 5. Dash
+                    string dashSub = playerHasDashedThisTurn ? "<color=#ef4444>DASHED ❌\n1/Turn</color>" :
+                        (!playerHasAction ? "<color=#ef4444>SPENT ❌\nAction Used</color>" : "<color=#fde047>READY 🏃\n+Move Speed</color>");
+                    bool dashUsable = playerHasAction && !playerHasDashedThisTurn;
+                    if (DrawActionCard(new Rect(curX, cardY, cardW, cardH), 4, "[5]", "DASH", dashSub, dashUsable, new Color(0.95f, 0.80f, 0.20f)))
                     {
                         TryPlayerDash();
                     }
-                    if (GUI.Button(new Rect(startX + 380f, startY + 135f, 55f, 22f), "Dodge"))
+                    curX += cardW + gap;
+
+                    // 6. Dodge
+                    string dodgeSub = playerIsDodging ? "<color=#2dd4bf>ACTIVE 💨\nDisadvantage</color>" :
+                        (!playerHasAction ? "<color=#ef4444>SPENT ❌\nAction Used</color>" : "<color=#2dd4bf>READY 💨\nDisadvantage</color>");
+                    if (DrawActionCard(new Rect(curX, cardY, cardW, cardH), 5, "[6]", "DODGE", dodgeSub, playerHasAction, new Color(0.18f, 0.80f, 0.75f)))
                     {
                         TryPlayerDodge();
                     }
-                    if (GUI.Button(new Rect(startX + 440f, startY + 135f, 80f, 22f), "Disengage"))
+                    curX += cardW + gap;
+
+                    // 7. Disengage
+                    string disSub = playerIsDisengaged ? "<color=#38bdf8>ACTIVE 👟\nNo Free Hits</color>" :
+                        (!playerHasAction ? "<color=#ef4444>SPENT ❌\nAction Used</color>" : "<color=#38bdf8>READY 👟\nNo Free Hits</color>");
+                    if (DrawActionCard(new Rect(curX, cardY, cardW, cardH), 6, "[7]", "DISENG", disSub, playerHasAction, new Color(0.25f, 0.65f, 0.95f)))
                     {
                         TryPlayerDisengage();
                     }
-                    if (GUI.Button(new Rect(startX + 525f, startY + 135f, 65f, 22f), "End Turn"))
+                    curX += cardW + gap;
+
+                    // 8. End Turn
+                    bool allSpent = !playerHasAction && !playerHasBonusAction;
+                    string endSub = allSpent ? "<color=#34d399>👉 READY!\nPress Space</color>" :
+                        (!playerHasAction ? "<color=#fbbf24>👉 PASS TURN\nPress Space</color>" : "<color=#94a3b8>PASS TURN\nPress Space</color>");
+                    Color endCol = allSpent ? new Color(0.20f, 0.90f, 0.45f) : (playerHasAction ? new Color(0.40f, 0.50f, 0.65f) : new Color(0.95f, 0.75f, 0.25f));
+                    if (DrawActionCard(new Rect(curX, cardY, cardW, cardH), 7, "[Space]", "END", endSub, true, endCol, allSpent))
                     {
                         EndPlayerTurn();
                     }
@@ -1536,6 +2081,24 @@ namespace Avantris
         private void UpdateActiveQte()
         {
             if (activeQteType == QteType.None) return;
+
+            // If in Preparation / Briefing Phase: DO NOT run timer or needles!
+            if (isQteInPrepPhase)
+            {
+                // Can cancel offensive QTE prep with Escape or Backspace
+                if (pendingQteAction != PendingActionType.MonsterClaw && (AvantrisInput.GetKeyDown(KeyCode.Escape) || AvantrisInput.GetKeyDown(KeyCode.Backspace)))
+                {
+                    CancelQtePrep();
+                    return;
+                }
+
+                // Confirm start with Space, Return, or KeypadEnter
+                if (AvantrisInput.GetKeyDown(KeyCode.Space) || AvantrisInput.GetKeyDown(KeyCode.Return) || AvantrisInput.GetKeyDown(KeyCode.KeypadEnter))
+                {
+                    ConfirmQtePrepStart();
+                }
+                return;
+            }
 
             // 1. Check timer rules (PrecisionTiming and ActiveDefense run indefinitely with decay)
             if (activeQteType != QteType.PrecisionTiming && activeQteType != QteType.ActiveDefense)
@@ -1604,14 +2167,11 @@ namespace Avantris
                         if (timingBarValue >= 1f) { timingBarValue = 1f; timingBarDirection = -1f; qteBounceCount++; }
                         else if (timingBarValue <= 0f) { timingBarValue = 0f; timingBarDirection = 1f; qteBounceCount++; }
 
-                        // Block (Shift) or Parry (F)
-                        if (AvantrisInput.GetKeyDown(KeyCode.LeftShift))
+                        // Single Defense trigger: Space (or F / Shift as alternative keybinds)
+                        // Timing dictates Parry vs Block vs Fail
+                        if (AvantrisInput.GetKeyDown(KeyCode.Space) || AvantrisInput.GetKeyDown(KeyCode.F) || AvantrisInput.GetKeyDown(KeyCode.LeftShift))
                         {
-                            EvaluateDefenseCheck(timingBarValue, false);
-                        }
-                        else if (AvantrisInput.GetKeyDown(KeyCode.F))
-                        {
-                            EvaluateDefenseCheck(timingBarValue, true);
+                            EvaluateDefenseCheck(timingBarValue);
                         }
                     }
                     break;
@@ -1760,7 +2320,7 @@ namespace Avantris
                             // Translate Unity Screen coordinates to GUI coordinates
                             Vector2 mouseGUI = new Vector2(AvantrisInput.GetMousePosition().x, Screen.height - AvantrisInput.GetMousePosition().y);
                             float dist = Vector2.Distance(mouseGUI, targetPos);
-                            if (dist <= 30.0f) // 30 pixel click radius
+                            if (dist <= 48.0f) // Generous 48 pixel click radius
                             {
                                 currentTraceIndex++;
                                 Debug.Log($"🎯 [Rune Trace] Hit Point {currentTraceIndex - 1}! Distance: {dist:F2}");
@@ -1804,7 +2364,7 @@ namespace Avantris
                                 Vector2 mouseGUI = new Vector2(AvantrisInput.GetMousePosition().x, Screen.height - AvantrisInput.GetMousePosition().y);
                                 float dist = Vector2.Distance(mouseGUI, targetPos);
 
-                                if (dist <= 30.0f)
+                                if (dist <= 48.0f) // Generous 48 pixel click radius
                                 {
                                     float timingDiff = Mathf.Abs(qteOsuApproachScale[qteOsuCurrentNode] - 1.0f);
                                     if (timingDiff <= 0.15f)
@@ -1853,29 +2413,23 @@ namespace Avantris
             }
         }
 
-        private void EvaluateDefenseCheck(float value, bool isParryAttempt)
+        private void EvaluateDefenseCheck(float value)
         {
-            if (isParryAttempt)
+            // Single defense input: Timing dictates Parry vs Block vs Fail
+            if (value >= defensePerfectStart && value <= defensePerfectEnd)
             {
-                if (value >= defensePerfectStart && value <= defensePerfectEnd)
-                {
-                    ResolveQte(QteResult.Perfect);
-                }
-                else
-                {
-                    ResolveQte(QteResult.Fail);
-                }
+                // Perfectly timed -> Parry! (0 damage + counter-strike)
+                ResolveQte(QteResult.Perfect);
             }
-            else // Block
+            else if (value >= defenseWindowStart && value <= defenseWindowEnd)
             {
-                if (value >= defenseWindowStart && value <= defenseWindowEnd)
-                {
-                    ResolveQte(QteResult.NormalSuccess);
-                }
-                else
-                {
-                    ResolveQte(QteResult.Fail);
-                }
+                // Kind of timed -> Block! (50% damage reduction)
+                ResolveQte(QteResult.NormalSuccess);
+            }
+            else
+            {
+                // Poorly timed -> Fail (Full damage taken + stagger)
+                ResolveQte(QteResult.Fail);
             }
         }
 
@@ -1940,9 +2494,70 @@ namespace Avantris
             pendingQteAction = PendingActionType.None;
         }
 
+        private void EnterQtePrepPhase(string title, string controlDevice, string instructions, string tip)
+        {
+            isQteInPrepPhase = true;
+            qtePrepTitle = title;
+            qtePrepControlDevice = controlDevice;
+            qtePrepInstructions = instructions;
+            qtePrepTip = tip;
+
+            // Temporarily hide 3D world battle grid and voxel highlights during skill checks
+            // to eliminate background clutter so the player can see everything clearly
+            if (worldGridMeshObject != null) worldGridMeshObject.SetActive(false);
+            for (int i = 0; i < highlightCellPool.Count; i++)
+            {
+                if (highlightCellPool[i] != null && highlightCellPool[i].rootObject != null && highlightCellPool[i].rootObject.activeSelf)
+                {
+                    highlightCellPool[i].rootObject.SetActive(false);
+                }
+            }
+
+            // Keep cursor unlocked during preparation so player can click Start or settle in
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+            Debug.Log($"[QTE Briefing] {title} | Device: {controlDevice}. Waiting for player ready confirmation.");
+        }
+
+        private void ConfirmQtePrepStart()
+        {
+            isQteInPrepPhase = false;
+            qteTimeSpent = 0f;
+            // For mouse-based QTEs, ensure cursor remains unlocked and visible
+            if (activeQteType == QteType.RuneDrawing || activeQteType == QteType.OsuTarget || (activeQteType == QteType.RuneSequence && pendingQteAction == PendingActionType.CastBuff))
+            {
+                Cursor.lockState = CursorLockMode.None;
+                Cursor.visible = true;
+            }
+            else
+            {
+                Cursor.lockState = CursorLockMode.Locked;
+                Cursor.visible = false;
+            }
+            Debug.Log($"[QTE] Player confirmed ready for {qtePrepTitle}! Active check starting.");
+        }
+
+        private void CancelQtePrep()
+        {
+            isQteInPrepPhase = false;
+            activeQteType = QteType.None;
+            if (pendingQteAction == PendingActionType.Taunt)
+            {
+                playerHasBonusAction = true;
+                Debug.Log("[QTE] Canceled QTE preparation. Bonus Action refunded.");
+            }
+            else
+            {
+                playerHasAction = true;
+                Debug.Log("[QTE] Canceled QTE preparation. Action refunded.");
+            }
+            pendingQteAction = PendingActionType.None;
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+        }
+
         private void StartOffensiveStrikeQte()
         {
-            Cursor.lockState = CursorLockMode.Locked;
             activeQteType = QteType.PrecisionTiming;
             qteDuration = 1.5f;
             qteTimer = qteDuration;
@@ -1954,7 +2569,15 @@ namespace Avantris
             qteTimeSpent = 0f;
             qteBounceCount = 0;
             qteDecayMultiplier = 1.0f;
-            Debug.Log("[QTE] Slashing timing QTE started! Press Space inside the sweet spot!");
+
+            EnterQtePrepPhase(
+                "⚔️ MELEE STRIKE - PRECISION TIMING",
+                "⌨️ KEYBOARD [SPACE]",
+                "A timing needle will sweep back and forth above your hero.\n\n" +
+                "• Tap <b>[SPACE]</b> when the needle lands in the <color=#4ade80>GREEN Sweet Spot</color> or <color=#38bdf8>CYAN Perfect Spot</color>.\n" +
+                "• <i>With each bounce, the needle speeds up by +40%!</i>",
+                "Place your thumb or finger comfortably on the [SPACE] bar now."
+            );
         }
 
         private void ExecuteQteStrike()
@@ -1964,14 +2587,13 @@ namespace Avantris
 
         private void StartSpellCastQte()
         {
-            Cursor.lockState = CursorLockMode.Locked;
             activeQteType = QteType.RuneSequence;
             expectedCombo = "SDF";
             currentComboInput = "";
             inComboPhase = true;
             currentBeatIndex = 0;
             successfulBeatsCount = 0;
-            qteDuration = 2.0f;
+            qteDuration = 2.5f;
             qteTimer = qteDuration;
             currentQteResult = QteResult.None;
             isQteResolutionPending = false;
@@ -1979,7 +2601,15 @@ namespace Avantris
             qteTimeSpent = 0f;
             qteBounceCount = 0;
             qteDecayMultiplier = 1.0f;
-            Debug.Log("[QTE] Spell Combo Phase started! Press 'S', 'D', 'F' in quick succession!");
+
+            EnterQtePrepPhase(
+                "🔥 SPELL INCANTATION - FIGHTING COMBO",
+                "⌨️ KEYBOARD [S] [D] [F] & [SPACE]",
+                "This spell is cast in two phases:\n\n" +
+                "1. <b>Combo Phase</b>: Type keys <b>[S]</b>, then <b>[D]</b>, then <b>[F]</b> within 2.5s.\n" +
+                "2. <b>Rhythm Phase</b>: 3 pulsing rings will appear. Tap <b>[SPACE]</b> as each ring aligns!",
+                "Position your left hand on keys S, D, and F now."
+            );
         }
 
         private void ExecuteQteCastSpell()
@@ -1989,9 +2619,8 @@ namespace Avantris
 
         private void StartMonsterClawDefensiveQte()
         {
-            Cursor.lockState = CursorLockMode.Locked;
             activeQteType = QteType.ActiveDefense;
-            qteDuration = 1.2f;
+            qteDuration = 1.5f;
             qteTimer = qteDuration;
             timingBarValue = 0f;
             timingBarDirection = 1f;
@@ -2001,7 +2630,16 @@ namespace Avantris
             qteTimeSpent = 0f;
             qteBounceCount = 0;
             qteDecayMultiplier = 1.0f;
-            Debug.Log("[QTE] Defensive trigger! Press Shift to Block, F to Parry!");
+
+            EnterQtePrepPhase(
+                "🛡️ INCOMING MONSTER ATTACK - ACTIVE DEFENSE!",
+                "⌨️ KEYBOARD [SPACE] (or [F])",
+                "Chuckles lunges forward with razor claws! Time your defense reaction:\n\n" +
+                "• Tap <b>[SPACE]</b> in the <color=#38bdf8>CYAN core</color> (Perfect timing) to <b>PARRY</b> (0 damage + Counter-Strike!)\n" +
+                "• Tap <b>[SPACE]</b> in the <color=#4ade80>GREEN zone</color> (Good timing) to <b>BLOCK</b> (reduces damage by 50%)\n" +
+                "• <i>Hesitating or mistiming results in a <b>FAILED DEFENSE</b> (full damage + off-guard stagger).</i>",
+                "Thumb on Spacebar (or index on F). Tap when the needle hits the defense zones!"
+            );
         }
 
         private void ExecuteQteMonsterClaw()
@@ -2099,303 +2737,549 @@ namespace Avantris
             ResolveQte(res);
         }
 
+        private void DrawCombatIntroOverlay()
+        {
+            float screenWidth = Screen.width;
+            float screenHeight = Screen.height;
+            float modalW = 640f;
+            float modalH = 410f;
+            float modalX = (screenWidth - modalW) / 2f;
+            float modalY = (screenHeight - modalH) / 2f - 10f;
+
+            GUI.Box(new Rect(modalX, modalY, modalW, modalH), "");
+
+            GUIStyle titleStyle = new GUIStyle();
+            titleStyle.fontSize = 19;
+            titleStyle.fontStyle = FontStyle.Bold;
+            titleStyle.alignment = TextAnchor.MiddleCenter;
+            titleStyle.normal.textColor = new Color(1f, 0.35f, 0.35f);
+            GUI.Label(new Rect(modalX + 20f, modalY + 16f, modalW - 40f, 32f), $"⚔️ BATTLE INITIATED: {monsterCombatState.name.ToUpper()} ⚔️", titleStyle);
+
+            GUIStyle introStyle = new GUIStyle();
+            introStyle.richText = true;
+            introStyle.fontSize = 13;
+            introStyle.wordWrap = true;
+            introStyle.normal.textColor = Color.white;
+
+            string info = "You have engaged tactical turn-based combat!\n\n" +
+                          "🎮 <b>Fluid Controls (No Jarring Perspective Shifts):</b>\n" +
+                          "• <b>Movement (WASD / Left Shift to Sprint)</b>: Move naturally in 3D using your 30 ft (9.0m) turn allowance.\n" +
+                          "• <b>Camera Look</b>: Mouse look and 3rd-person perspective remain fully active.\n" +
+                          "• <b>Actions [1-7]</b>: Strike [1], Spell [2], Buff [3], Taunt [4], Dash [5], Dodge [6], Disengage [7], End Turn [Space].\n" +
+                          "• <b>Melee Reach</b>: Strike when within 2.5m reach of the target (use WASD to close the distance).\n" +
+                          "• <b>Active Timed Defense</b>: Tap <b>[SPACE]</b> when attacked (Cyan = Parry, Green = Block).\n\n" +
+                          "<color=#4ade80>No rigid board-game grid lock. Fight seamlessly directly inside the world!</color>";
+
+            GUI.Label(new Rect(modalX + 30f, modalY + 56f, modalW - 60f, 270f), info, introStyle);
+
+            if (GUI.Button(new Rect(modalX + 130f, modalY + 345f, 380f, 46f), "🟢 [SPACE / ENTER] I'M READY - BEGIN COMBAT") ||
+                AvantrisInput.GetKeyDown(KeyCode.Space) || AvantrisInput.GetKeyDown(KeyCode.Return) || AvantrisInput.GetKeyDown(KeyCode.KeypadEnter))
+            {
+                isCombatIntroActive = false;
+                Debug.Log("[Combat] Combat intro dismissed by player. Starting round 1.");
+            }
+        }
+
+        private void DrawQtePrepOverlay()
+        {
+            float screenWidth = Screen.width;
+            float screenHeight = Screen.height;
+            float modalW = 640f;
+            float modalH = 340f;
+            float modalX = (screenWidth - modalW) / 2f;
+            float modalY = (screenHeight - modalH) / 2f - 20f;
+
+            GUI.Box(new Rect(modalX, modalY, modalW, modalH), "");
+
+            // Title
+            GUIStyle headerStyle = new GUIStyle();
+            headerStyle.fontSize = 18;
+            headerStyle.fontStyle = FontStyle.Bold;
+            headerStyle.alignment = TextAnchor.MiddleCenter;
+            headerStyle.normal.textColor = new Color(1f, 0.85f, 0.2f);
+            GUI.Label(new Rect(modalX + 20f, modalY + 16f, modalW - 40f, 28f), qtePrepTitle, headerStyle);
+
+            // Device requirement banner
+            GUIStyle deviceStyle = new GUIStyle();
+            deviceStyle.fontSize = 14;
+            deviceStyle.fontStyle = FontStyle.Bold;
+            deviceStyle.alignment = TextAnchor.MiddleCenter;
+            deviceStyle.normal.textColor = new Color(0.3f, 0.9f, 1f);
+            GUI.Label(new Rect(modalX + 20f, modalY + 48f, modalW - 40f, 24f), $"👉 REQUIRED: {qtePrepControlDevice}", deviceStyle);
+
+            // Instructions body
+            GUIStyle bodyStyle = new GUIStyle();
+            bodyStyle.richText = true;
+            bodyStyle.fontSize = 14;
+            bodyStyle.wordWrap = true;
+            bodyStyle.normal.textColor = Color.white;
+            GUI.Label(new Rect(modalX + 35f, modalY + 80f, modalW - 70f, 130f), qtePrepInstructions, bodyStyle);
+
+            // Tip footer
+            if (!string.IsNullOrEmpty(qtePrepTip))
+            {
+                GUIStyle tipStyle = new GUIStyle();
+                tipStyle.richText = true;
+                tipStyle.fontSize = 12;
+                tipStyle.fontStyle = FontStyle.Italic;
+                tipStyle.alignment = TextAnchor.MiddleCenter;
+                tipStyle.normal.textColor = new Color(0.95f, 0.90f, 0.40f);
+                GUI.Label(new Rect(modalX + 30f, modalY + 215f, modalW - 60f, 26f), $"💡 {qtePrepTip}", tipStyle);
+            }
+
+            // Confirm Start Button
+            if (GUI.Button(new Rect(modalX + 130f, modalY + 248f, 380f, 44f), "🟢 [SPACE / ENTER] I'M READY - START") ||
+                AvantrisInput.GetKeyDown(KeyCode.Space) || AvantrisInput.GetKeyDown(KeyCode.Return) || AvantrisInput.GetKeyDown(KeyCode.KeypadEnter))
+            {
+                ConfirmQtePrepStart();
+            }
+
+            // Cancel button for offensive QTEs
+            if (pendingQteAction != PendingActionType.MonsterClaw)
+            {
+                if (GUI.Button(new Rect(modalX + 130f, modalY + 298f, 380f, 26f), "Cancel (Esc)"))
+                {
+                    CancelQtePrep();
+                }
+            }
+        }
+
+        private string GetQteDisplayTitle()
+        {
+            if (activeQteType == QteType.PrecisionTiming)
+                return $"🎯 <color=#ffffff>STRIKE PRECISION TIMING</color> <color=#94a3b8>({qteDecayMultiplier:F2}x)</color>";
+            if (activeQteType == QteType.ActiveDefense)
+                return $"🛡️ <color=#38bdf8>ACTIVE DEFENSIVE REACTION</color> <color=#94a3b8>({qteDecayMultiplier:F2}x)</color>";
+            if (activeQteType == QteType.RuneSequence)
+            {
+                if (pendingQteAction == PendingActionType.CastBuff) return "🪄 <color=#c084fc>RUNE FORMULA SELECTION</color>";
+                if (inComboPhase) return "🕹️ <color=#38bdf8>SPELL COMBO SEQUENCE</color>";
+                return $"🧩 <color=#fbbf24>KEY PATTERN MATCH</color> <color=#ef4444>(Errors: {qtePatternErrors})</color>";
+            }
+            if (activeQteType == QteType.RhythmTempo)
+                return $"✨ <color=#f472b6>RHYTHM TEMPO BEAT {currentBeatIndex + 1}/3</color>";
+            if (activeQteType == QteType.ButtonMash)
+                return $"🗣️ <color=#fbbf24>TIMED TAUNT CADENCE</color> <color=#4ade80>({tauntSuccessHits}/3)</color>";
+            if (activeQteType == QteType.RuneDrawing)
+                return $"🪄 <color=#38bdf8>RUNE TRACING GLYPHS</color> <color=#4ade80>({currentTraceIndex}/3)</color>";
+            if (activeQteType == QteType.OsuTarget)
+                return $"🎯 <color=#ef4444>WEAK SPOT ASSASSINATION</color> <color=#4ade80>({qteOsuCurrentNode + 1}/3)</color>";
+            return "⚔️ <color=#ffffff>SKILL CHECK</color>";
+        }
+
         private void DrawActiveQteInterface()
         {
             if (playerCombatState == null) return;
 
-            // Project screen-space timing bars directly over the active character's head
-            Vector3 targetWorldPos = transform.position;
-            Vector3 screenPos = Camera.main.WorldToScreenPoint(targetWorldPos);
-            if (screenPos.z < 0) return; // Behind camera
+            // If in Preparation / Briefing Phase: Render the briefing card and wait for the player!
+            if (isQteInPrepPhase)
+            {
+                DrawQtePrepOverlay();
+                return;
+            }
 
-            float qteWidth = 240f;
-            float qteHeight = 90f;
-            float qteX = screenPos.x - qteWidth / 2f;
-            float qteY = Screen.height - screenPos.y - 75f; // Float 75px above head
+            // Screen-space prominent fighting-game / action-rpg QTE display
+            float screenWidth = Screen.width;
+            float screenHeight = Screen.height;
+            float qteWidth = 620f;
+            float qteHeight = 152f;
+            float qteX = (screenWidth - qteWidth) / 2f;
+            float qteY = screenHeight * 0.14f; // Anchored high-center: prominent, steady, unmistakable
 
-            // Draw mini-overlay container box
-            GUI.Box(new Rect(qteX - 10f, qteY - 20f, qteWidth + 20f, qteHeight + 25f), "");
+            // 1. Dark sleek glowing container box
+            GUI.color = new Color(0.04f, 0.06f, 0.10f, 0.97f);
+            GUI.DrawTexture(new Rect(qteX - 12f, qteY - 10f, qteWidth + 24f, qteHeight + 20f), Texture2D.whiteTexture);
 
-            // Draw timer bar inside the container
-            float timerPercent = qteTimer / qteDuration;
-            GUI.color = Color.yellow;
-            GUI.Label(new Rect(qteX, qteY - 20f, qteWidth, 20f), $"⏱️ QTE: {qteTimer:F1}s remaining");
+            // 2. High-contrast neon cyan/gold border
+            Color borderColor = activeQteType == QteType.ActiveDefense ? new Color(0.2f, 0.85f, 1.0f, 0.95f) : new Color(1.0f, 0.85f, 0.25f, 0.95f);
+            GUI.color = borderColor;
+            GUI.DrawTexture(new Rect(qteX - 12f, qteY - 10f, qteWidth + 24f, 2.5f), Texture2D.whiteTexture); // top
+            GUI.DrawTexture(new Rect(qteX - 12f, qteY + qteHeight + 7.5f, qteWidth + 24f, 2.5f), Texture2D.whiteTexture); // bottom
+            GUI.DrawTexture(new Rect(qteX - 12f, qteY - 10f, 2.5f, qteHeight + 20f), Texture2D.whiteTexture); // left
+            GUI.DrawTexture(new Rect(qteX + qteWidth + 9.5f, qteY - 10f, 2.5f, qteHeight + 20f), Texture2D.whiteTexture); // right
+            GUI.color = Color.white;
+
+            // Header row: Action Title + Timer
+            GUIStyle qteHeaderStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 17,
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.MiddleLeft,
+                richText = true
+            };
+            GUIStyle qteTimerStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 15,
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.MiddleRight,
+                richText = true
+            };
+
+            float timerPercent = Mathf.Clamp01(qteTimer / Mathf.Max(0.1f, qteDuration));
+            string timerColor = timerPercent > 0.4f ? "#facc15" : "#ef4444";
+            GUI.Label(new Rect(qteX + 6f, qteY - 4f, qteWidth * 0.65f, 28f), GetQteDisplayTitle(), qteHeaderStyle);
+            GUI.Label(new Rect(qteX + qteWidth * 0.60f, qteY - 4f, qteWidth * 0.40f - 6f, 28f), $"<color={timerColor}>⏱️ {qteTimer:F1}s LEFT</color>", qteTimerStyle);
+
+            // Timer line indicator underneath header
+            GUI.color = new Color(0.18f, 0.22f, 0.30f, 0.8f);
+            GUI.DrawTexture(new Rect(qteX, qteY + 27f, qteWidth, 3f), Texture2D.whiteTexture);
+            GUI.color = timerPercent > 0.4f ? new Color(1.0f, 0.85f, 0.2f, 1.0f) : new Color(1.0f, 0.25f, 0.25f, 1.0f);
+            GUI.DrawTexture(new Rect(qteX, qteY + 27f, qteWidth * timerPercent, 3f), Texture2D.whiteTexture);
             GUI.color = Color.white;
 
             if (activeQteType == QteType.PrecisionTiming || activeQteType == QteType.ActiveDefense)
             {
-                float barWidth = qteWidth;
-                float barHeight = 14f;
-                float barY = qteY + 25f;
+                float barWidth = qteWidth - 32f;
+                float barHeight = 40f;
+                float barX = qteX + 16f;
+                float barY = qteY + 38f;
 
-                // Draw title with dynamic decay power indicator
-                string title = activeQteType == QteType.PrecisionTiming ? $"Strike! Space ({qteDecayMultiplier:F2}x)" : $"Defend! Shift/F ({qteDecayMultiplier:F2}x)";
-                GUI.Label(new Rect(qteX, qteY + 5f, barWidth, 20f), title);
+                // 1. Dark Background Track
+                GUI.color = new Color(0.06f, 0.08f, 0.12f, 0.98f);
+                GUI.DrawTexture(new Rect(barX, barY, barWidth, barHeight), Texture2D.whiteTexture);
 
-                // Draw bar outline
-                GUI.Box(new Rect(qteX, barY, barWidth, barHeight), "");
+                // 2. Crisp Border Outline
+                GUI.color = new Color(0.40f, 0.50f, 0.65f, 0.95f);
+                GUI.DrawTexture(new Rect(barX, barY, barWidth, 2f), Texture2D.whiteTexture); // top
+                GUI.DrawTexture(new Rect(barX, barY + barHeight - 2f, barWidth, 2f), Texture2D.whiteTexture); // bottom
+                GUI.DrawTexture(new Rect(barX, barY, 2f, barHeight), Texture2D.whiteTexture); // left
+                GUI.DrawTexture(new Rect(barX + barWidth - 2f, barY, 2f, barHeight), Texture2D.whiteTexture); // right
 
                 if (activeQteType == QteType.PrecisionTiming)
                 {
-                    // Draw Sweet Spot (Green Zone)
-                    float sweetX = qteX + timingSweetSpotMin * barWidth;
+                    // Draw Sweet Spot (Vivid Emerald Green Zone: Normal Hit)
+                    float sweetX = barX + timingSweetSpotMin * barWidth;
                     float sweetW = (timingSweetSpotMax - timingSweetSpotMin) * barWidth;
-                    GUI.color = Color.green;
-                    GUI.Box(new Rect(sweetX, barY, sweetW, barHeight), "");
+                    GUI.color = new Color(0.18f, 0.88f, 0.38f, 0.95f);
+                    GUI.DrawTexture(new Rect(sweetX, barY + 2f, sweetW, barHeight - 4f), Texture2D.whiteTexture);
 
-                    // Draw Perfect Spot (Cyan Zone)
-                    float perfectX = qteX + timingPerfectSpotMin * barWidth;
+                    // Draw Perfect Spot (Vivid Electric Cyan Zone: Critical Strike)
+                    float perfectX = barX + timingPerfectSpotMin * barWidth;
                     float perfectW = (timingPerfectSpotMax - timingPerfectSpotMin) * barWidth;
-                    GUI.color = Color.cyan;
-                    GUI.Box(new Rect(perfectX, barY, perfectW, barHeight), "");
+                    GUI.color = new Color(0.08f, 0.88f, 1.0f, 1.0f);
+                    GUI.DrawTexture(new Rect(perfectX, barY + 2f, perfectW, barHeight - 4f), Texture2D.whiteTexture);
+
+                    // Legend and guide prompt below bar
+                    GUIStyle legendStyle = new GUIStyle(GUI.skin.label) { richText = true, fontSize = 13, alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
                     GUI.color = Color.white;
+                    string legend = "<color=#38bdf8><b>■ CRITICAL HIT [0.90-1.00] (+4 Dmg, 1.5x)</b></color>      <color=#4ade80><b>■ HIT [0.70-0.90] (+2 Dmg)</b></color>      <color=#94a3b8>■ MISS [0.00-0.70]</color>\n<size=12><color=#fef08a>👉 PRESS <b>[SPACE]</b> WHEN NEEDLE HITS HIGHLIGHTED ZONES!</color></size>";
+                    GUI.Label(new Rect(barX, barY + barHeight + 8f, barWidth, 38f), legend, legendStyle);
                 }
                 else // ActiveDefense
                 {
-                    // Draw Block Window (Green Zone)
-                    float blockX = qteX + defenseWindowStart * barWidth;
+                    // Draw Block Window (Vivid Emerald Green Zone: 50% Dmg Block)
+                    float blockX = barX + defenseWindowStart * barWidth;
                     float blockW = (defenseWindowEnd - defenseWindowStart) * barWidth;
-                    GUI.color = Color.green;
-                    GUI.Box(new Rect(blockX, barY, blockW, barHeight), "");
+                    GUI.color = new Color(0.18f, 0.88f, 0.38f, 0.95f);
+                    GUI.DrawTexture(new Rect(blockX, barY + 2f, blockW, barHeight - 4f), Texture2D.whiteTexture);
 
-                    // Draw Parry Window (Cyan Zone)
-                    float parryX = qteX + defensePerfectStart * barWidth;
+                    // Draw Parry Window (Vivid Electric Cyan Zone: 100% Parry & Counter)
+                    float parryX = barX + defensePerfectStart * barWidth;
                     float parryW = (defensePerfectEnd - defensePerfectStart) * barWidth;
-                    GUI.color = Color.cyan;
-                    GUI.Box(new Rect(parryX, barY, parryW, barHeight), "");
+                    GUI.color = new Color(0.08f, 0.88f, 1.0f, 1.0f);
+                    GUI.DrawTexture(new Rect(parryX, barY + 2f, parryW, barHeight - 4f), Texture2D.whiteTexture);
+
+                    // Legend and guide prompt below bar
+                    GUIStyle legendStyle = new GUIStyle(GUI.skin.label) { richText = true, fontSize = 13, alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
                     GUI.color = Color.white;
+                    string legend = "<color=#38bdf8><b>■ PARRY [0.75-0.95] (100% Negate & Counter)</b></color>      <color=#4ade80><b>■ BLOCK [0.50-0.75] (50% Dmg)</b></color>      <color=#ef4444>■ FAILED</color>\n<size=12><color=#fef08a>👉 PRESS <b>[SPACE]</b> TO DEFEND!</color></size>";
+                    GUI.Label(new Rect(barX, barY + barHeight + 8f, barWidth, 38f), legend, legendStyle);
                 }
 
-                // Draw current cursor tick (Red line)
-                float cursorX = qteX + timingBarValue * barWidth;
-                GUI.color = Color.red;
-                GUI.Box(new Rect(cursorX - 2f, barY - 2f, 4f, barHeight + 4f), "");
+                // 3. Draw prominent cursor needle (8px wide with glowing bright red border and electric core)
+                float cursorX = barX + timingBarValue * barWidth;
+                GUI.color = new Color(1.0f, 0.15f, 0.15f, 1.0f);
+                GUI.DrawTexture(new Rect(cursorX - 4f, barY - 7f, 8f, barHeight + 14f), Texture2D.whiteTexture);
+                GUI.color = new Color(1.0f, 1.0f, 0.4f, 1.0f);
+                GUI.DrawTexture(new Rect(cursorX - 1.25f, barY - 7f, 2.5f, barHeight + 14f), Texture2D.whiteTexture);
                 GUI.color = Color.white;
             }
             else if (activeQteType == QteType.RuneSequence)
             {
                 if (pendingQteAction == PendingActionType.CastBuff)
                 {
-                    GUI.Label(new Rect(qteX, qteY + 5f, qteWidth, 20f), "🪄 <strong>Rune Selection:</strong> Life + Shield!");
-                    
                     // Show prompt and selection count
-                    GUIStyle promptStyle = new GUIStyle();
+                    GUIStyle promptStyle = new GUIStyle(GUI.skin.label);
                     promptStyle.richText = true;
                     promptStyle.alignment = TextAnchor.MiddleCenter;
                     promptStyle.normal.textColor = Color.white;
-                    promptStyle.fontSize = 11;
-                    
-                    string selectedStr = string.Join(", ", qteRuneSelected.ToArray());
-                    string promptText = $"Required: <color=yellow><strong>ᛒ (Life)</strong></color> and <color=cyan><strong>ᚦ (Shield)</strong></color>\nSelected: <color=green><strong>{selectedStr}</strong></color>";
-                    GUI.Label(new Rect(qteX, qteY + 25f, qteWidth, 30f), promptText, promptStyle);
+                    promptStyle.fontSize = 13;
+                    promptStyle.fontStyle = FontStyle.Bold;
 
-                    // Draw 5 clickable rune buttons in a row
-                    float btnW = 32f;
-                    float btnH = 24f;
-                    float startP = qteX + (qteWidth - 5 * 38f) / 2f + 3f;
+                    string selectedStr = qteRuneSelected.Count > 0 ? string.Join(", ", qteRuneSelected.ToArray()) : "None";
+                    string promptText = $"Required Formula: <color=#fde047><b>ᛒ (Life)</b></color> + <color=#38bdf8><b>ᚦ (Shield)</b></color>      |      Selected: <color=#4ade80><b>{selectedStr}</b></color>";
+                    GUI.Label(new Rect(qteX, qteY + 36f, qteWidth, 24f), promptText, promptStyle);
+
+                    // Draw 5 large clickable rune stone buttons in a row
+                    float btnW = 86f;
+                    float btnH = 50f;
+                    float gap = 16f;
+                    float startP = qteX + (qteWidth - (5 * btnW + 4 * gap)) / 2f;
+
+                    GUIStyle runeBtnStyle = new GUIStyle(GUI.skin.button);
+                    runeBtnStyle.fontSize = 28;
+                    runeBtnStyle.fontStyle = FontStyle.Bold;
+                    runeBtnStyle.alignment = TextAnchor.MiddleCenter;
+
                     for (int i = 0; i < qteRuneOptions.Length; i++)
                     {
                         string rune = qteRuneOptions[i];
-                        Rect r = new Rect(startP + i * 38f, qteY + 60f, btnW, btnH);
-                        
-                        // Set colors: Green if already selected correctly, white/default otherwise
+                        Rect r = new Rect(startP + i * (btnW + gap), qteY + 68f, btnW, btnH);
+
                         if (qteRuneSelected.Contains(rune))
                         {
-                            GUI.color = Color.green;
+                            GUI.color = new Color(0.2f, 0.95f, 0.4f);
                         }
                         else
                         {
                             GUI.color = Color.white;
                         }
 
-                        if (GUI.Button(r, rune))
+                        if (GUI.Button(r, rune, runeBtnStyle))
                         {
-                            // Process selection click
                             SelectRune(rune);
                         }
                     }
                     GUI.color = Color.white;
+
+                    GUIStyle tipStyle = new GUIStyle(GUI.skin.label) { richText = true, fontSize = 12, alignment = TextAnchor.MiddleCenter };
+                    GUI.Label(new Rect(qteX, qteY + 124f, qteWidth, 20f), "<color=#fef08a>👉 Click rune buttons [ᛒ] and [ᚦ] with mouse to seal the blessing!</color>", tipStyle);
                 }
                 else if (inComboPhase)
                 {
-                    GUI.Label(new Rect(qteX, qteY + 5f, qteWidth, 20f), "🕹️ <strong>Combo Input:</strong> Spell combo!");
-
                     // Draw combo sequence guide
                     string guide = "";
                     for (int i = 0; i < expectedCombo.Length; i++)
                     {
                         if (i < currentComboInput.Length)
                         {
-                            guide += $"<color=green><strong>{expectedCombo[i]}</strong></color> ";
+                            guide += $"<color=#4ade80><b>{expectedCombo[i]}</b></color>  ";
                         }
                         else if (i == currentComboInput.Length)
                         {
-                            guide += $"<color=yellow><strong>[{expectedCombo[i]}]</strong></color> ";
+                            guide += $"<color=#fde047><b>[{expectedCombo[i]}]</b></color>  ";
                         }
                         else
                         {
-                            guide += $"<color=silver>{expectedCombo[i]}</color> ";
+                            guide += $"<color=#94a3b8>{expectedCombo[i]}</color>  ";
                         }
                     }
 
-                    GUIStyle style = new GUIStyle();
+                    GUIStyle style = new GUIStyle(GUI.skin.label);
                     style.richText = true;
-                    style.fontSize = 18;
+                    style.fontSize = 28;
+                    style.fontStyle = FontStyle.Bold;
                     style.alignment = TextAnchor.MiddleCenter;
                     style.normal.textColor = Color.white;
 
-                    GUI.Label(new Rect(qteX, qteY + 35f, qteWidth, 35f), guide, style);
+                    GUI.Label(new Rect(qteX, qteY + 44f, qteWidth, 42f), guide, style);
+
+                    GUIStyle promptStyle = new GUIStyle(GUI.skin.label) { richText = true, fontSize = 13, alignment = TextAnchor.MiddleCenter };
+                    GUI.Label(new Rect(qteX, qteY + 98f, qteWidth, 28f), "<color=#fef08a>👉 Type the highlighted keys on your keyboard sequentially to invoke the spell combo!</color>", promptStyle);
                 }
                 else
                 {
-                    GUI.Label(new Rect(qteX, qteY + 5f, qteWidth, 20f), $"🧩 <strong>Pattern Match:</strong> (Errors: {qtePatternErrors})");
-                    
-                    float itemW = 16f;
-                    float gap = 22f;
-                    float startP = qteX + (qteWidth - qtePatternMaxKeys * gap) / 2f + 3f;
+                    float itemW = 48f;
+                    float itemH = 46f;
+                    float gap = 14f;
+                    float startP = qteX + (qteWidth - (qtePatternMaxKeys * itemW + (qtePatternMaxKeys - 1) * gap)) / 2f;
+
+                    GUIStyle boxStyle = new GUIStyle(GUI.skin.box);
+                    boxStyle.fontSize = 22;
+                    boxStyle.fontStyle = FontStyle.Bold;
+                    boxStyle.alignment = TextAnchor.MiddleCenter;
+
                     for (int i = 0; i < qtePatternMaxKeys; i++)
                     {
                         char ch = qteTargetPattern[i];
-                        Rect r = new Rect(startP + i * gap, qteY + 38f, itemW, 20f);
-                        
+                        Rect r = new Rect(startP + i * (itemW + gap), qteY + 44f, itemW, itemH);
+
                         if (i < qtePatternProgress)
                         {
-                            GUI.color = Color.green; // Completed key
+                            GUI.color = new Color(0.2f, 0.95f, 0.4f); // Completed key
                         }
                         else
                         {
-                            if (ch == 'Q') GUI.color = new Color(1.0f, 0.3f, 0.3f);      // Red Q
-                            else if (ch == 'E') GUI.color = new Color(0.3f, 0.8f, 1.0f); // Cyan E
-                            else GUI.color = new Color(1.0f, 0.9f, 0.2f);                // Yellow R
+                            if (ch == 'Q') GUI.color = new Color(1.0f, 0.35f, 0.35f);      // Red Q
+                            else if (ch == 'E') GUI.color = new Color(0.35f, 0.85f, 1.0f); // Cyan E
+                            else GUI.color = new Color(1.0f, 0.92f, 0.3f);                // Yellow R
                         }
 
-                        GUI.Box(r, ch.ToString());
+                        GUI.Box(r, ch.ToString(), boxStyle);
                     }
                     GUI.color = Color.white;
-                    
-                    GUIStyle style = new GUIStyle();
+
+                    GUIStyle style = new GUIStyle(GUI.skin.label);
                     style.richText = true;
-                    style.fontSize = 12;
+                    style.fontSize = 13;
+                    style.fontStyle = FontStyle.Bold;
                     style.alignment = TextAnchor.MiddleCenter;
                     style.normal.textColor = Color.white;
-                    GUI.Label(new Rect(qteX, qteY + 65f, qteWidth, 20f), $"Type pattern from left to right!", style);
+                    GUI.Label(new Rect(qteX, qteY + 102f, qteWidth, 28f), "<color=#fef08a>👉 Type the pattern sequence with [Q], [E], [R] keys from left to right!</color>", style);
                 }
             }
             else if (activeQteType == QteType.RhythmTempo)
             {
-                string ringDir = beatDirection > 0 ? "EXPANDING" : "COLLAPSING";
-                GUI.Label(new Rect(qteX, qteY + 5f, qteWidth, 20f), $"✨ <strong>Rhythm Beat {currentBeatIndex + 1}/3:</strong>");
-                
-                float barWidth = qteWidth;
-                float barHeight = 16f;
-                float barY = qteY + 35f;
-                GUI.Box(new Rect(qteX, barY, barWidth, barHeight), "");
+                float barWidth = qteWidth - 32f;
+                float barHeight = 40f;
+                float barX = qteX + 16f;
+                float barY = qteY + 40f;
 
-                // Draw Sweet Zone
-                float sweetX = qteX + ((rhythmPulseTargetMin - 0.5f) / 1.5f) * barWidth;
+                // Dark Track
+                GUI.color = new Color(0.06f, 0.08f, 0.12f, 0.98f);
+                GUI.DrawTexture(new Rect(barX, barY, barWidth, barHeight), Texture2D.whiteTexture);
+
+                // Border Outline
+                GUI.color = new Color(0.40f, 0.50f, 0.65f, 0.95f);
+                GUI.DrawTexture(new Rect(barX, barY, barWidth, 2f), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(barX, barY + barHeight - 2f, barWidth, 2f), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(barX, barY, 2f, barHeight), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(barX + barWidth - 2f, barY, 2f, barHeight), Texture2D.whiteTexture);
+
+                // Draw Sweet Zone (Vivid Emerald Green)
+                float sweetX = barX + ((rhythmPulseTargetMin - 0.5f) / 1.5f) * barWidth;
                 float sweetW = ((rhythmPulseTargetMax - rhythmPulseTargetMin) / 1.5f) * barWidth;
-                GUI.color = Color.green;
-                GUI.Box(new Rect(sweetX, barY, sweetW, barHeight), "ALIGN");
-                GUI.color = Color.white;
+                GUI.color = new Color(0.18f, 0.88f, 0.38f, 0.95f);
+                GUI.DrawTexture(new Rect(sweetX, barY + 2f, sweetW, barHeight - 4f), Texture2D.whiteTexture);
 
-                // Draw Perfect Zone
-                float perfectX = qteX + ((rhythmPulsePerfectMin - 0.5f) / 1.5f) * barWidth;
+                // Draw Perfect Zone (Vivid Electric Cyan)
+                float perfectX = barX + ((rhythmPulsePerfectMin - 0.5f) / 1.5f) * barWidth;
                 float perfectW = ((rhythmPulsePerfectMax - rhythmPulsePerfectMin) / 1.5f) * barWidth;
-                GUI.color = Color.cyan;
-                GUI.Box(new Rect(perfectX, barY, perfectW, barHeight), "");
+                GUI.color = new Color(0.08f, 0.88f, 1.0f, 1.0f);
+                GUI.DrawTexture(new Rect(perfectX, barY + 2f, perfectW, barHeight - 4f), Texture2D.whiteTexture);
+
+                // Draw collapsing/expanding ring cursor (8px wide prominent needle)
+                float cursorX = barX + ((beatScale - 0.5f) / 1.5f) * barWidth;
+                GUI.color = new Color(1.0f, 0.15f, 0.15f, 1.0f);
+                GUI.DrawTexture(new Rect(cursorX - 4f, barY - 7f, 8f, barHeight + 14f), Texture2D.whiteTexture);
+                GUI.color = new Color(1.0f, 1.0f, 0.4f, 1.0f);
+                GUI.DrawTexture(new Rect(cursorX - 1.25f, barY - 7f, 2.5f, barHeight + 14f), Texture2D.whiteTexture);
                 GUI.color = Color.white;
 
-                // Draw collapsing/expanding ring cursor
-                float cursorX = qteX + ((beatScale - 0.5f) / 1.5f) * barWidth;
-                GUI.color = Color.red;
-                GUI.Box(new Rect(cursorX - 2f, barY - 2f, 4f, barHeight + 4f), "");
-                GUI.color = Color.white;
+                GUIStyle legendStyle = new GUIStyle(GUI.skin.label) { richText = true, fontSize = 13, alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
+                GUI.Label(new Rect(barX, barY + barHeight + 8f, barWidth, 38f), "<color=#38bdf8><b>■ PERFECT (1.0x)</b></color>      <color=#4ade80><b>■ SUCCESS (0.8x-1.2x)</b></color>\n<size=12><color=#fef08a>👉 TAP <b>[SPACE]</b> AS THE EXPANDING/COLLAPSING RING ALIGNS!</color></size>", legendStyle);
             }
             else if (activeQteType == QteType.ButtonMash)
             {
-                GUI.Label(new Rect(qteX, qteY + 5f, qteWidth, 20f), $"🗣️ <strong>Timed Taunt:</strong> Node: {tauntSuccessHits}/3");
-                
-                float barWidth = qteWidth;
-                float barHeight = 16f;
-                float barY = qteY + 35f;
-                GUI.Box(new Rect(qteX, barY, barWidth, barHeight), "");
+                float barWidth = qteWidth - 32f;
+                float barHeight = 40f;
+                float barX = qteX + 16f;
+                float barY = qteY + 40f;
 
-                float nodeW = 16f;
-                float nodeH = barHeight;
+                // Dark Track
+                GUI.color = new Color(0.06f, 0.08f, 0.12f, 0.98f);
+                GUI.DrawTexture(new Rect(barX, barY, barWidth, barHeight), Texture2D.whiteTexture);
 
-                GUI.color = currentTauntNode <= 0 ? Color.yellow : Color.green;
-                GUI.Box(new Rect(qteX + 0.25f * barWidth - nodeW / 2f, barY, nodeW, nodeH), "E");
+                // Border Outline
+                GUI.color = new Color(0.40f, 0.50f, 0.65f, 0.95f);
+                GUI.DrawTexture(new Rect(barX, barY, barWidth, 2f), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(barX, barY + barHeight - 2f, barWidth, 2f), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(barX, barY, 2f, barHeight), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(barX + barWidth - 2f, barY, 2f, barHeight), Texture2D.whiteTexture);
 
-                GUI.color = currentTauntNode == 1 ? Color.yellow : (currentTauntNode > 1 ? Color.green : Color.white);
-                GUI.Box(new Rect(qteX + 0.55f * barWidth - nodeW / 2f, barY, nodeW, nodeH), "Q");
+                float nodeW = 56f;
+                float nodeH = barHeight - 4f;
 
-                GUI.color = currentTauntNode == 2 ? Color.yellow : (currentTauntNode > 2 ? Color.green : Color.white);
-                GUI.Box(new Rect(qteX + 0.85f * barWidth - nodeW / 2f, barY, nodeW, nodeH), "E");
+                GUIStyle nodeStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, richText = true, fontSize = 18, fontStyle = FontStyle.Bold };
+
+                // Node 1 (E)
+                Color c1 = currentTauntNode <= 0 ? new Color(1.0f, 0.85f, 0.2f) : new Color(0.18f, 0.88f, 0.38f);
+                GUI.color = c1;
+                GUI.DrawTexture(new Rect(barX + 0.25f * barWidth - nodeW / 2f, barY + 2f, nodeW, nodeH), Texture2D.whiteTexture);
+                GUI.color = Color.black;
+                GUI.Label(new Rect(barX + 0.25f * barWidth - nodeW / 2f, barY + 2f, nodeW, nodeH), "<b>E</b>", nodeStyle);
+
+                // Node 2 (Q)
+                Color c2 = currentTauntNode == 1 ? new Color(1.0f, 0.85f, 0.2f) : (currentTauntNode > 1 ? new Color(0.18f, 0.88f, 0.38f) : new Color(0.4f, 0.45f, 0.55f));
+                GUI.color = c2;
+                GUI.DrawTexture(new Rect(barX + 0.55f * barWidth - nodeW / 2f, barY + 2f, nodeW, nodeH), Texture2D.whiteTexture);
+                GUI.color = Color.black;
+                GUI.Label(new Rect(barX + 0.55f * barWidth - nodeW / 2f, barY + 2f, nodeW, nodeH), "<b>Q</b>", nodeStyle);
+
+                // Node 3 (E)
+                Color c3 = currentTauntNode == 2 ? new Color(1.0f, 0.85f, 0.2f) : (currentTauntNode > 2 ? new Color(0.18f, 0.88f, 0.38f) : new Color(0.4f, 0.45f, 0.55f));
+                GUI.color = c3;
+                GUI.DrawTexture(new Rect(barX + 0.85f * barWidth - nodeW / 2f, barY + 2f, nodeW, nodeH), Texture2D.whiteTexture);
+                GUI.color = Color.black;
+                GUI.Label(new Rect(barX + 0.85f * barWidth - nodeW / 2f, barY + 2f, nodeW, nodeH), "<b>E</b>", nodeStyle);
 
                 GUI.color = Color.white;
 
-                // Draw sweeping red timeline cursor
-                float cursorX = qteX + timingBarValue * barWidth;
-                GUI.color = Color.red;
-                GUI.Box(new Rect(cursorX - 2f, barY - 2f, 4f, barHeight + 4f), "");
+                // Draw sweeping red timeline cursor needle (8px wide)
+                float cursorX = barX + timingBarValue * barWidth;
+                GUI.color = new Color(1.0f, 0.15f, 0.15f, 1.0f);
+                GUI.DrawTexture(new Rect(cursorX - 4f, barY - 7f, 8f, barHeight + 14f), Texture2D.whiteTexture);
+                GUI.color = new Color(1.0f, 1.0f, 0.4f, 1.0f);
+                GUI.DrawTexture(new Rect(cursorX - 1.25f, barY - 7f, 2.5f, barHeight + 14f), Texture2D.whiteTexture);
                 GUI.color = Color.white;
+
+                GUIStyle legendStyle = new GUIStyle(GUI.skin.label) { richText = true, fontSize = 13, alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
+                GUI.Label(new Rect(barX, barY + barHeight + 8f, barWidth, 38f), "<color=#fde047><b>TIMED HIT NODES [E] -> [Q] -> [E]</b></color>\n<size=12><color=#fef08a>👉 TAP <b>[E]</b> OR <b>[Q]</b> WHEN NEEDLE PASSES THROUGH TARGET NODES!</color></size>", legendStyle);
             }
             else if (activeQteType == QteType.RuneDrawing)
             {
-                // Update click checkpoints to float dynamically around the character's head!
+                // Update click checkpoints to float dynamically around the character's head
+                Vector3 screenPos = Camera.main.WorldToScreenPoint(transform.position);
                 float headX = screenPos.x;
                 float headY = Screen.height - screenPos.y - 50f;
-                qteTracePoints[0] = new Vector2(headX - 45f, headY + 25f); // bottom left
-                qteTracePoints[1] = new Vector2(headX, headY - 40f);      // top peak
-                qteTracePoints[2] = new Vector2(headX + 45f, headY + 25f); // bottom right
+                qteTracePoints[0] = new Vector2(headX - 60f, headY + 30f); // bottom left
+                qteTracePoints[1] = new Vector2(headX, headY - 50f);      // top peak
+                qteTracePoints[2] = new Vector2(headX + 60f, headY + 30f); // bottom right
 
-                GUI.Label(new Rect(qteX, qteY + 5f, qteWidth, 20f), "🪄 <strong>Trace Glyphs:</strong> 1 -> 2 -> 3");
+                GUIStyle glyphBoxStyle = new GUIStyle(GUI.skin.box);
+                glyphBoxStyle.fontSize = 20;
+                glyphBoxStyle.fontStyle = FontStyle.Bold;
+                glyphBoxStyle.alignment = TextAnchor.MiddleCenter;
 
                 for (int i = 0; i < 3; i++)
                 {
                     Vector2 pt = qteTracePoints[i];
-                    Rect r = new Rect(pt.x - 12f, pt.y - 12f, 24f, 24f);
+                    Rect r = new Rect(pt.x - 23f, pt.y - 23f, 46f, 46f);
 
                     if (i == currentTraceIndex)
                     {
-                        GUI.color = Color.green; // Active target
+                        GUI.color = new Color(0.2f, 0.95f, 0.4f); // Active target
                     }
                     else if (i < currentTraceIndex)
                     {
-                        GUI.color = Color.cyan; // Already hit
+                        GUI.color = new Color(0.2f, 0.85f, 1.0f); // Already hit
                     }
                     else
                     {
                         GUI.color = Color.white; // Pending
                     }
 
-                    GUI.Box(r, (i + 1).ToString());
+                    GUI.Box(r, (i + 1).ToString(), glyphBoxStyle);
                 }
                 GUI.color = Color.white;
+
+                GUIStyle promptStyle = new GUIStyle(GUI.skin.label) { richText = true, fontSize = 13, alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
+                GUI.Label(new Rect(qteX, qteY + 60f, qteWidth, 32f), "<color=#fef08a>👉 CLICK NUMBERED TARGET CHECKPOINTS 1 -> 2 -> 3 WITH MOUSE!</color>", promptStyle);
             }
             else if (activeQteType == QteType.OsuTarget)
             {
-                GUI.Label(new Rect(qteX, qteY + 5f, qteWidth, 20f), "🎯 <strong>Assassinate:</strong> Weak spot!");
-                GUI.Label(new Rect(qteX, qteY + 30f, qteWidth, 25f), $"Target: {qteOsuCurrentNode + 1}/3 (Hits: {qteOsuSuccessHits})");
-
                 if (qteOsuCurrentNode < 3)
                 {
+                    GUIStyle osuBoxStyle = new GUIStyle(GUI.skin.box);
+                    osuBoxStyle.fontSize = 18;
+                    osuBoxStyle.alignment = TextAnchor.MiddleCenter;
+
                     // Draw approach spots dynamically over the scene
                     for (int i = 0; i < 3; i++)
                     {
                         Vector2 pt = qteOsuNodes[i];
                         if (i == qteOsuCurrentNode)
                         {
-                            // Active core target circle
-                            Rect coreRect = new Rect(pt.x - 12f, pt.y - 12f, 24f, 24f);
-                            GUI.color = Color.green;
-                            GUI.Box(coreRect, "🎯");
+                            // Active core target circle (46px diameter)
+                            Rect coreRect = new Rect(pt.x - 23f, pt.y - 23f, 46f, 46f);
+                            GUI.color = new Color(0.2f, 0.95f, 0.4f);
+                            GUI.Box(coreRect, "🎯", osuBoxStyle);
 
                             // Shrinking approach ring
                             float currentScale = qteOsuApproachScale[i];
-                            float size = 24f * currentScale;
+                            float size = 46f * currentScale;
                             Rect approachRect = new Rect(pt.x - size / 2f, pt.y - size / 2f, size, size);
-                            
+
                             float timingDiff = Mathf.Abs(currentScale - 1.0f);
                             GUI.color = timingDiff <= 0.15f ? Color.cyan : (timingDiff <= 0.35f ? Color.green : Color.yellow);
                             GUI.Box(approachRect, "");
@@ -2403,13 +3287,31 @@ namespace Avantris
                         else
                         {
                             // Inactive targets
-                            Rect r = new Rect(pt.x - 8f, pt.y - 8f, 16f, 16f);
+                            Rect r = new Rect(pt.x - 14f, pt.y - 14f, 28f, 28f);
                             GUI.color = i < qteOsuCurrentNode ? Color.cyan : Color.gray;
                             GUI.Box(r, "");
                         }
                     }
                     GUI.color = Color.white;
+
+                    GUIStyle promptStyle = new GUIStyle(GUI.skin.label) { richText = true, fontSize = 13, alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
+                    GUI.Label(new Rect(qteX, qteY + 60f, qteWidth, 32f), "<color=#fef08a>👉 CLICK THE TARGET WITH MOUSE AS THE APPROACH RING COLLAPSES!</color>", promptStyle);
                 }
+            }
+
+            // Compact battle status footer so player can track HP during skill checks without needing the full bottom HUD
+            if (playerCombatState != null && monsterCombatState != null)
+            {
+                GUIStyle miniStatusStyle = new GUIStyle(GUI.skin.label)
+                {
+                    fontSize = 11,
+                    fontStyle = FontStyle.Bold,
+                    alignment = TextAnchor.MiddleCenter,
+                    richText = true
+                };
+                string heroHpTag = $"<color=#4ade80>Hero: {playerCombatState.currentHP}/{playerCombatState.maxHP} HP</color>";
+                string bossHpTag = $"<color=#f87171>{monsterCombatState.name}: {monsterCombatState.currentHP}/{monsterCombatState.maxHP} HP</color>";
+                GUI.Label(new Rect(qteX, qteY + qteHeight - 17f, qteWidth, 18f), $"{heroHpTag}    •    {bossHpTag}", miniStatusStyle);
             }
         }
 
@@ -2422,12 +3324,11 @@ namespace Avantris
             }
             playerHasAction = false;
 
-            Cursor.lockState = CursorLockMode.None; // Unlock cursor for rune clicking!
             activeQteType = QteType.RuneSequence;
             qteRuneRequired = new string[] { "ᛒ", "ᚦ" }; // Blessing: Life (ᛒ) + Shield (ᚦ)
             qteRuneSelected.Clear();
             
-            qteDuration = 4.0f; // 4 seconds to solve
+            qteDuration = 5.0f; // 5 seconds to solve once started
             qteTimer = qteDuration;
             currentQteResult = QteResult.None;
             isQteResolutionPending = false;
@@ -2436,7 +3337,16 @@ namespace Avantris
             qteBounceCount = 0;
             qteDecayMultiplier = 1.0f;
             qtePatternErrors = 0;
-            Debug.Log("[QTE] Rune Symbol Recognition Puzzle started! Select runes: Life + Shield!");
+
+            EnterQtePrepPhase(
+                "ᛒ HEALING BLESSING - RUNE RECOGNITION",
+                "🖱️ SWITCH TO MOUSE",
+                "A row of 5 ancient rune buttons will appear above your hero.\n\n" +
+                "• Required formula: <b>Life (ᛒ)</b> + <b>Shield (ᚦ)</b>.\n" +
+                "• <b>Click rune buttons [ᛒ] and [ᚦ] with your mouse</b> to seal the blessing.\n" +
+                "• Grants +1d4 to all rolls for 3 turns and heals 1d8 HP!",
+                "Switch your hand to the mouse to click the rune buttons."
+            );
         }
 
         private void SelectRune(string rune)
@@ -2506,12 +3416,11 @@ namespace Avantris
             }
             playerHasAction = false;
 
-            Cursor.lockState = CursorLockMode.None; // Free cursor for clicking!
             activeQteType = QteType.OsuTarget;
             qteOsuCurrentNode = 0;
             qteOsuSuccessHits = 0;
             qteOsuAccuracySum = 0f;
-            qteDuration = 3.6f; // 1.2s per weak spot target
+            qteDuration = 4.0f; // 1.3s per weak spot target once started
             qteTimer = qteDuration;
             currentQteResult = QteResult.None;
             isQteResolutionPending = false;
@@ -2521,9 +3430,9 @@ namespace Avantris
             qteDecayMultiplier = 1.0f;
             qteSpeedBonusMultiplier = 1.0f;
 
-            // Define 3 weak point click positions on screen relative to monster position
-            Vector3 monsterWorldPos = new Vector3(3f, 0.5f, 3f); // average monster height/coord
-            Vector3 monsterScreen = Camera.main.WorldToScreenPoint(monsterWorldPos);
+            // Define 3 weak point click positions on screen relative to monster's actual world position
+            Vector3 monsterWorldPos = monsterTransform != null ? monsterTransform.position + Vector3.up * 1.0f : new Vector3(3f, 1.0f, 3f);
+            Vector3 monsterScreen = Camera.main != null ? Camera.main.WorldToScreenPoint(monsterWorldPos) : new Vector3(Screen.width / 2f, Screen.height / 2f, 5f);
             float screenH = Screen.height;
 
             // Spot 1: Head (slightly above center)
@@ -2538,14 +3447,20 @@ namespace Avantris
             qteOsuNodes[2] = new Vector2(monsterScreen.x + 35f, screenH - monsterScreen.y + 35f);
             qteOsuApproachScale[2] = 2.0f;
 
-            Debug.Log("[QTE] Osu Target Weak Point clicker started! Move cursor and click the shrinking rings on the monster!");
+            EnterQtePrepPhase(
+                "🎯 SNIPER PRECISION - WEAK SPOT CLICKER",
+                "🖱️ SWITCH TO MOUSE",
+                "3 weak point targets will appear over Chuckles (Head, Chest, Leg).\n\n" +
+                "• An outer approach ring shrinks toward each target core.\n" +
+                "• <b>Click each target circle with your MOUSE</b> exactly when the shrinking ring aligns!",
+                "Move your hand from the keyboard over to your mouse before starting."
+            );
         }
 
         private void StartRuneDrawingQte()
         {
-            Cursor.lockState = CursorLockMode.None; // Require free cursor to trace!
             activeQteType = QteType.RuneDrawing;
-            qteDuration = 2.0f;
+            qteDuration = 2.5f;
             qteTimer = qteDuration;
             currentTraceIndex = 0;
             qteTimeSpent = 0f;
@@ -2561,7 +3476,14 @@ namespace Avantris
             qteTracePoints[1] = new Vector2(cenX, cenY - 50f);      // top peak
             qteTracePoints[2] = new Vector2(cenX + 50f, cenY + 30f); // bottom right
             
-            Debug.Log("[QTE] Rune Drawing Trace QTE started! Move mouse and CLICK on the 3 vertices in numerical order!");
+            EnterQtePrepPhase(
+                "🪄 RUNIC GLYPH TRACING",
+                "🖱️ SWITCH TO MOUSE",
+                "3 glowing arcane checkpoints will form a triangular circle around your hero.\n\n" +
+                "• <b>Move your mouse and CLICK checkpoints 1 -> 2 -> 3 in order</b>.\n" +
+                "• Completing the trace quickly grants up to +50% bonus damage!",
+                "Take hold of your mouse and get ready to click."
+            );
         }
 
         private string GenerateRandomPattern(string pool, int length)
@@ -2576,21 +3498,20 @@ namespace Avantris
 
         private void StartTauntPatternQte()
         {
-            if (!playerHasAction)
+            if (!playerHasBonusAction)
             {
-                Debug.LogWarning("[Combat] No Action remaining this turn!");
+                Debug.LogWarning("[Combat] No Bonus Action remaining this turn!");
                 return;
             }
-            playerHasAction = false;
+            playerHasBonusAction = false;
 
-            Cursor.lockState = CursorLockMode.Locked;
             activeQteType = QteType.RuneSequence;
             inComboPhase = false;
             qtePatternMaxKeys = 8;
             qteTargetPattern = GenerateRandomPattern("QE", qtePatternMaxKeys);
             qtePatternProgress = 0;
             qtePatternErrors = 0;
-            qteDuration = 3.5f;
+            qteDuration = 4.0f;
             qteTimer = qteDuration;
             qteTimeSpent = 0f;
             qteSpeedBonusMultiplier = 1.0f;
@@ -2598,7 +3519,14 @@ namespace Avantris
             isQteResolutionPending = false;
             pendingQteAction = PendingActionType.Taunt; // resolves to Taunt!
             
-            Debug.Log($"[QTE] 2-Key Taunt Pattern started! Target: {qteTargetPattern}");
+            EnterQtePrepPhase(
+                "🗣️ MARTIAL TAUNT - QE SEQUENCE",
+                "⌨️ KEYBOARD [Q] and [E]",
+                $"A string of 8 characters will appear:\n\n" +
+                "• <b>[Q]</b> (Red) and <b>[E]</b> (Cyan).\n" +
+                "• Type the letters quickly to rattle the monster and reduce its AC by -2!",
+                "Place your fingers on Q and E."
+            );
         }
 
         private void StartRuneSequencePatternQte()
@@ -2610,14 +3538,13 @@ namespace Avantris
             }
             playerHasAction = false;
 
-            Cursor.lockState = CursorLockMode.Locked;
             activeQteType = QteType.RuneSequence;
             inComboPhase = false;
             qtePatternMaxKeys = 10;
             qteTargetPattern = GenerateRandomPattern("QER", qtePatternMaxKeys);
             qtePatternProgress = 0;
             qtePatternErrors = 0;
-            qteDuration = 4.0f;
+            qteDuration = 4.5f;
             qteTimer = qteDuration;
             qteTimeSpent = 0f;
             qteSpeedBonusMultiplier = 1.0f;
@@ -2625,21 +3552,27 @@ namespace Avantris
             isQteResolutionPending = false;
             pendingQteAction = PendingActionType.CastSpell; // resolves to Spell!
             
-            Debug.Log($"[QTE] 3-Key Rune Sequence Pattern started! Target: {qteTargetPattern}");
+            EnterQtePrepPhase(
+                "⚡ ARCANE RUNES - QER PATTERN SEQUENCE",
+                "⌨️ KEYBOARD [Q] [E] [R]",
+                $"A 10-key sequence of runes will appear:\n\n" +
+                "• <b>[Q]</b> (Red), <b>[E]</b> (Cyan), and <b>[R]</b> (Yellow).\n" +
+                "• Type each letter from left to right as fast as you can!",
+                "Place your left fingers on keys Q, E, and R."
+            );
         }
 
         private void StartTauntQte()
         {
-            if (!playerHasAction)
+            if (!playerHasBonusAction)
             {
-                Debug.LogWarning("[Combat] No Action remaining this turn!");
+                Debug.LogWarning("[Combat] No Bonus Action remaining this turn!");
                 return;
             }
-            playerHasAction = false;
+            playerHasBonusAction = false;
 
-            Cursor.lockState = CursorLockMode.Locked;
             activeQteType = QteType.ButtonMash; // reuse to run rhythm sweep
-            qteDuration = 1.5f;
+            qteDuration = 1.8f;
             qteTimer = qteDuration;
             timingBarValue = 0f;
             currentTauntNode = 0;
@@ -2648,7 +3581,15 @@ namespace Avantris
             currentQteResult = QteResult.None;
             isQteResolutionPending = false;
             pendingQteAction = PendingActionType.Taunt;
-            Debug.Log("[QTE] Timed Taunt sweep timeline started!");
+
+            EnterQtePrepPhase(
+                "🗣️ MARTIAL TAUNT - TIMED RHYTHM",
+                "⌨️ KEYBOARD [E] and [Q]",
+                "A timeline bar will sweep across 3 rhythmic prompt nodes:\n\n" +
+                "• Node 1: Tap <b>[E]</b> | Node 2: Tap <b>[Q]</b> | Node 3: Tap <b>[E]</b>.\n" +
+                "• Tap each key exactly when the moving needle reaches the letter box.",
+                "Place your fingers on keys E and Q."
+            );
         }
 
         private void ExecuteQteTaunt()
@@ -2728,7 +3669,14 @@ namespace Avantris
                 switch (type)
                 {
                     case "Strike":
-                        highlightedCells.Add(monsterCombatState.gridPosition);
+                        if (combatSystem != null && monsterTransform != null)
+                        {
+                            highlightedCells.AddRange(combatSystem.GetOccupiedCells(monsterTransform.position, 0.75f, 2.0f));
+                        }
+                        else if (monsterCombatState != null)
+                        {
+                            highlightedCells.Add(monsterCombatState.gridPosition);
+                        }
                         break;
                     case "Buff":
                         highlightedCells = combatSystem.CalculateAoE(AbilityAoEShape.Blast, playerCombatState.gridPosition, 1);
@@ -2766,16 +3714,110 @@ namespace Avantris
 
         private void DrawAimingOverlayInterface()
         {
+            // 1. Keyboard shortcuts while in aiming mode
+            if (AvantrisInput.GetKeyDown(KeyCode.Escape) || AvantrisInput.GetKeyDown(KeyCode.Backspace))
+            {
+                CancelAimingMode();
+                return;
+            }
+
+            float physicalDistToMonster = monsterTransform != null ? Vector3.Distance(transform.position, monsterTransform.position) : 999f;
+            bool isStrikeInRange = physicalDistToMonster <= 2.5f;
+
+            if (aimingType == "Spell")
+            {
+                // Tab / Bracket cycles spell shapes
+                if (AvantrisInput.GetKeyDown(KeyCode.Tab) || AvantrisInput.GetKeyDown(KeyCode.RightBracket))
+                {
+                    currentSpellShapeIndex = (currentSpellShapeIndex + 1) % 4;
+                    RecalculateSpellAiming();
+                }
+                else if (AvantrisInput.GetKeyDown(KeyCode.LeftBracket))
+                {
+                    currentSpellShapeIndex = (currentSpellShapeIndex - 1 + 4) % 4;
+                    RecalculateSpellAiming();
+                }
+
+                // Confirm mode selection via keyboard
+                if (AvantrisInput.GetKeyDown(KeyCode.Return) || AvantrisInput.GetKeyDown(KeyCode.KeypadEnter) || AvantrisInput.GetKeyDown(KeyCode.Alpha1) || AvantrisInput.GetKeyDown(KeyCode.Keypad1))
+                {
+                    isAimingAttack = false;
+                    StartSpellCastQte();
+                    return;
+                }
+                else if (AvantrisInput.GetKeyDown(KeyCode.Alpha2) || AvantrisInput.GetKeyDown(KeyCode.Keypad2))
+                {
+                    isAimingAttack = false;
+                    StartRuneDrawingQte();
+                    return;
+                }
+                else if (AvantrisInput.GetKeyDown(KeyCode.Alpha3) || AvantrisInput.GetKeyDown(KeyCode.Keypad3))
+                {
+                    isAimingAttack = false;
+                    StartRuneSequencePatternQte();
+                    return;
+                }
+            }
+            else if (aimingType == "Strike")
+            {
+                if (isStrikeInRange)
+                {
+                    if (AvantrisInput.GetKeyDown(KeyCode.Return) || AvantrisInput.GetKeyDown(KeyCode.KeypadEnter) || AvantrisInput.GetKeyDown(KeyCode.Alpha1) || AvantrisInput.GetKeyDown(KeyCode.Keypad1))
+                    {
+                        isAimingAttack = false;
+                        StartOffensiveStrikeQte();
+                        return;
+                    }
+                    else if (AvantrisInput.GetKeyDown(KeyCode.Alpha2) || AvantrisInput.GetKeyDown(KeyCode.Keypad2))
+                    {
+                        isAimingAttack = false;
+                        StartOsuClickQte();
+                        return;
+                    }
+                }
+            }
+            else if (aimingType == "Buff")
+            {
+                if (AvantrisInput.GetKeyDown(KeyCode.Return) || AvantrisInput.GetKeyDown(KeyCode.KeypadEnter) || AvantrisInput.GetKeyDown(KeyCode.Alpha1) || AvantrisInput.GetKeyDown(KeyCode.Keypad1))
+                {
+                    isAimingAttack = false;
+                    StartCastBuffQte();
+                    return;
+                }
+            }
+            else if (aimingType == "Taunt")
+            {
+                if (AvantrisInput.GetKeyDown(KeyCode.Return) || AvantrisInput.GetKeyDown(KeyCode.KeypadEnter) || AvantrisInput.GetKeyDown(KeyCode.Alpha1) || AvantrisInput.GetKeyDown(KeyCode.Keypad1))
+                {
+                    isAimingAttack = false;
+                    StartTauntQte();
+                    return;
+                }
+                else if (AvantrisInput.GetKeyDown(KeyCode.Alpha2) || AvantrisInput.GetKeyDown(KeyCode.Keypad2))
+                {
+                    isAimingAttack = false;
+                    StartTauntPatternQte();
+                    return;
+                }
+            }
+
             float screenWidth = Screen.width;
             float screenHeight = Screen.height;
-            float aimWidth = 400f;
-            float aimHeight = 390f; // taller panel for details + mini ASCII grid preview
+            float aimWidth = 520f;
+            float aimHeight = 440f; // taller and wider panel for details + mini 3D slice voxel preview
             float aimX = (screenWidth - aimWidth) / 2f;
             float aimY = (screenHeight - aimHeight) / 2f - 10f;
 
-            GUI.Box(new Rect(aimX, aimY, aimWidth, aimHeight), $"🎯 TARGET AIMING PREVIEW: {aimingType.ToUpper()} 🎯");
+            GUI.Box(new Rect(aimX, aimY, aimWidth, aimHeight), "");
 
-            string cellsText = "Targeted 3D Voxel Cells:\n";
+            GUIStyle titleStyle = new GUIStyle(GUI.skin.label);
+            titleStyle.fontSize = 17;
+            titleStyle.fontStyle = FontStyle.Bold;
+            titleStyle.alignment = TextAnchor.MiddleCenter;
+            titleStyle.normal.textColor = new Color(0.3f, 0.9f, 1.0f);
+            GUI.Label(new Rect(aimX + 10f, aimY + 10f, aimWidth - 20f, 26f), $"🎯 TARGET AIMING PREVIEW: {aimingType.ToUpper()} 🎯", titleStyle);
+
+            string cellsText = "<b>Targeted 3D Voxel Cells:</b>\n";
             if (currentGridMode != GridVisibilityMode.None)
             {
                 string prefix = currentGridMode == GridVisibilityMode.InteractionOnly ? "[Interact-Only] " : "";
@@ -2794,14 +3836,15 @@ namespace Avantris
                 cellsText += "  * [Grid cubes hidden via Mode Cycle/G key] *\n";
             }
 
-            GUI.Label(new Rect(aimX + 20f, aimY + 25f, 360f, 60f), cellsText);
+            GUIStyle cellTextStyle = new GUIStyle(GUI.skin.label) { richText = true, fontSize = 12 };
+            GUI.Label(new Rect(aimX + 20f, aimY + 36f, aimWidth - 40f, 50f), cellsText, cellTextStyle);
 
             // Spell Shape Selector / Descriptions
             if (aimingType == "Spell")
             {
-                GUI.Label(new Rect(aimX + 20f, aimY + 83f, 360f, 18f), "<strong>Select Spell Blast Pattern Shape:</strong>");
+                GUI.Label(new Rect(aimX + 20f, aimY + 86f, aimWidth - 40f, 20f), "<b>Select Spell Blast Pattern Shape:</b> (Tab to Cycle)", cellTextStyle);
                 int prevIndex = currentSpellShapeIndex;
-                currentSpellShapeIndex = GUI.Toolbar(new Rect(aimX + 20f, aimY + 102f, 360f, 22f), currentSpellShapeIndex, new string[] { "Sphere", "Cone", "Line", "Zig-Zag" });
+                currentSpellShapeIndex = GUI.Toolbar(new Rect(aimX + 20f, aimY + 108f, aimWidth - 40f, 28f), currentSpellShapeIndex, new string[] { "Sphere", "Cone", "Line", "Zig-Zag" });
                 if (currentSpellShapeIndex != prevIndex)
                 {
                     RecalculateSpellAiming();
@@ -2812,20 +3855,27 @@ namespace Avantris
                 else if (currentSpellShapeIndex == 1) desc = "Breath Cone: Spray hits 3-cube long cone spread from player (range 3).";
                 else if (currentSpellShapeIndex == 2) desc = "Spear Line: Piercing beam travels 5 cubes forward in a line (range 5).";
                 else desc = "Forked Zig-Zag: Lightning path zigs alternating forward 4 cubes (range 4).";
-                
-                GUI.Label(new Rect(aimX + 20f, aimY + 127f, 360f, 18f), $"Shape Details: {desc}");
+
+                GUI.Label(new Rect(aimX + 20f, aimY + 138f, aimWidth - 40f, 20f), $"<color=#fef08a>{desc}</color>", cellTextStyle);
             }
             else if (aimingType == "Strike")
             {
-                GUI.Label(new Rect(aimX + 20f, aimY + 95f, 360f, 20f), "<strong>Aiming details:</strong> Adjacent melee strike (range 1). Shape: Single target.");
+                if (isStrikeInRange)
+                {
+                    GUI.Label(new Rect(aimX + 20f, aimY + 98f, aimWidth - 40f, 24f), $"<color=#4ade80><strong>In Range:</strong> Target in melee reach ({physicalDistToMonster:F1}m / 2.5m). Press 1 or Enter to slash!</color>", cellTextStyle);
+                }
+                else
+                {
+                    GUI.Label(new Rect(aimX + 20f, aimY + 98f, aimWidth - 40f, 24f), $"<color=#f87171><strong>Out of Range:</strong> Target is {physicalDistToMonster:F1}m away (Melee reach: 2.5m). Press Esc to move closer with WASD.</color>", cellTextStyle);
+                }
             }
             else if (aimingType == "Buff")
             {
-                GUI.Label(new Rect(aimX + 20f, aimY + 95f, 360f, 20f), "<strong>Aiming details:</strong> Healing aura (range self). Shape: 1-cube radius sphere.");
+                GUI.Label(new Rect(aimX + 20f, aimY + 98f, aimWidth - 40f, 24f), "<strong>Aiming details:</strong> Healing aura (range self). Shape: 1-cube radius sphere.", cellTextStyle);
             }
             else if (aimingType == "Taunt")
             {
-                GUI.Label(new Rect(aimX + 20f, aimY + 95f, 360f, 20f), "<strong>Aiming details:</strong> Intimidating yell (range 3). Shape: 3-cube long cone.");
+                GUI.Label(new Rect(aimX + 20f, aimY + 98f, aimWidth - 40f, 24f), "<strong>Aiming details:</strong> Intimidating yell (range 3). Shape: 3-cube long cone.", cellTextStyle);
             }
 
             // 3D Tactical Multi-Layer Preview (converting Sword & Staff 2D into 3D voxel previews!)
@@ -2866,40 +3916,40 @@ namespace Avantris
             GUIStyle gridStyle = new GUIStyle();
             gridStyle.richText = true;
             gridStyle.fontStyle = FontStyle.Bold;
-            gridStyle.fontSize = 10; // slightly smaller font to fit side-by-side
+            gridStyle.fontSize = 11;
             gridStyle.normal.textColor = Color.white;
 
             // Side-by-side 3D slice boxes
-            GUI.Box(new Rect(aimX + 15f, aimY + 150f, 180f, 85f), "");
-            GUI.Label(new Rect(aimX + 22f, aimY + 154f, 170f, 80f), groundGrid, gridStyle);
+            GUI.Box(new Rect(aimX + 18f, aimY + 162f, 235f, 96f), "");
+            GUI.Label(new Rect(aimX + 24f, aimY + 166f, 225f, 90f), groundGrid, gridStyle);
 
-            GUI.Box(new Rect(aimX + 205f, aimY + 150f, 180f, 85f), "");
-            GUI.Label(new Rect(aimX + 212f, aimY + 154f, 170f, 80f), elevatedGrid, gridStyle);
+            GUI.Box(new Rect(aimX + 267f, aimY + 162f, 235f, 96f), "");
+            GUI.Label(new Rect(aimX + 273f, aimY + 166f, 225f, 90f), elevatedGrid, gridStyle);
 
             // Display Collateral warnings in light orangish-red if scan detected any
             if (collateralWarnings.Count > 0)
             {
                 GUI.color = new Color(1.0f, 0.45f, 0.2f); // Light Orangish-Red
                 string warningText = "COLLATERAL DANGER WARNINGS:\n" + string.Join("\n", collateralWarnings.ToArray());
-                GUI.Label(new Rect(aimX + 20f, aimY + 242f, 360f, 60f), warningText);
+                GUI.Label(new Rect(aimX + 20f, aimY + 266f, aimWidth - 40f, 60f), warningText, cellTextStyle);
                 GUI.color = Color.white;
             }
 
             // Draw confirmations based on targeted action type to select the QTE style
-            float btnY = aimY + 312f;
+            float btnY = aimY + 348f;
             if (aimingType == "Spell")
             {
-                if (GUI.Button(new Rect(aimX + 15f, btnY, 115f, 25f), "Confirm (Combo)"))
+                if (GUI.Button(new Rect(aimX + 18f, btnY, 155f, 34f), "[1/Enter] Combo"))
                 {
                     isAimingAttack = false;
                     StartSpellCastQte();
                 }
-                if (GUI.Button(new Rect(aimX + 135f, btnY, 115f, 25f), "Confirm (Trace)"))
+                if (GUI.Button(new Rect(aimX + 183f, btnY, 155f, 34f), "[2] Trace"))
                 {
                     isAimingAttack = false;
                     StartRuneDrawingQte();
                 }
-                if (GUI.Button(new Rect(aimX + 255f, btnY, 130f, 25f), "Confirm (3-Key QER)"))
+                if (GUI.Button(new Rect(aimX + 347f, btnY, 155f, 34f), "[3] 3-Key QER"))
                 {
                     isAimingAttack = false;
                     StartRuneSequencePatternQte();
@@ -2907,12 +3957,12 @@ namespace Avantris
             }
             else if (aimingType == "Taunt")
             {
-                if (GUI.Button(new Rect(aimX + 20f, btnY, 170f, 25f), "Confirm (Sweep)"))
+                if (GUI.Button(new Rect(aimX + 18f, btnY, 235f, 34f), "[1/Enter] Sweep"))
                 {
                     isAimingAttack = false;
                     StartTauntQte();
                 }
-                if (GUI.Button(new Rect(aimX + 210f, btnY, 170f, 25f), "Confirm (2-Key QE)"))
+                if (GUI.Button(new Rect(aimX + 267f, btnY, 235f, 34f), "[2] 2-Key QE"))
                 {
                     isAimingAttack = false;
                     StartTauntPatternQte();
@@ -2920,34 +3970,40 @@ namespace Avantris
             }
             else if (aimingType == "Strike")
             {
-                if (GUI.Button(new Rect(aimX + 20f, btnY, 170f, 25f), "Confirm (Slash)"))
+                GUI.enabled = isStrikeInRange;
+                if (GUI.Button(new Rect(aimX + 18f, btnY, 235f, 34f), "[1/Enter] Slash"))
                 {
                     isAimingAttack = false;
                     StartOffensiveStrikeQte();
                 }
-                if (GUI.Button(new Rect(aimX + 210f, btnY, 170f, 25f), "Confirm (Precision)"))
+                if (GUI.Button(new Rect(aimX + 267f, btnY, 235f, 34f), "[2] Sniper (Osu)"))
                 {
                     isAimingAttack = false;
                     StartOsuClickQte();
                 }
+                GUI.enabled = true;
             }
             else // Buff
             {
-                if (GUI.Button(new Rect(aimX + 20f, btnY, 360f, 25f), "Confirm Action"))
+                if (GUI.Button(new Rect(aimX + 18f, btnY, aimWidth - 36f, 34f), "[1/Enter] Bless Runes"))
                 {
                     isAimingAttack = false;
                     StartCastBuffQte();
                 }
             }
 
-            if (GUI.Button(new Rect(aimX + 20f, btnY + 35f, 360f, 25f), "Cancel"))
+            if (GUI.Button(new Rect(aimX + 18f, btnY + 40f, aimWidth - 36f, 28f), "Cancel (Esc)"))
             {
-                isAimingAttack = false;
-                highlightedCells.Clear();
-                collateralWarnings.Clear();
-                playerHasAction = true;
-                Debug.Log("[Aiming] Canceled attack aiming.");
+                CancelAimingMode();
             }
+        }
+
+        private void CancelAimingMode()
+        {
+            isAimingAttack = false;
+            highlightedCells.Clear();
+            collateralWarnings.Clear();
+            Debug.Log("[Aiming] Canceled attack aiming.");
         }
 
         private void EvaluateTauntRhythmTap(char pressedKey)
@@ -3028,6 +4084,46 @@ namespace Avantris
             }
         }
 
+        private static Shader GetSafeShader(bool transparent = false)
+        {
+            Shader s = Shader.Find("Universal Render Pipeline/Unlit");
+            if (s == null) s = Shader.Find("Universal Render Pipeline/Lit");
+            if (s == null) s = Shader.Find("Sprites/Default");
+            if (s == null) s = Shader.Find("Unlit/Color");
+            if (s == null) s = Shader.Find("Standard");
+            return s;
+        }
+
+        private static void SetMaterialColorSafe(Material mat, Color col)
+        {
+            if (mat == null) return;
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", col);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", col);
+            mat.color = col;
+        }
+
+        private static void ConfigureMaterialTransparency(Material mat, Color col)
+        {
+            if (mat == null) return;
+            SetMaterialColorSafe(mat, col);
+
+            // URP transparent properties
+            if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 1f); // 1 = Transparent in URP
+            if (mat.HasProperty("_Blend")) mat.SetFloat("_Blend", 0f); // 0 = Alpha blend
+            if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 0f);
+
+            // Standard shader fallback properties
+            if (mat.HasProperty("_Mode")) mat.SetFloat("_Mode", 3f);
+
+            mat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            mat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            mat.SetInt("_ZWrite", 0);
+            mat.DisableKeyword("_ALPHATEST_ON");
+            mat.EnableKeyword("_ALPHABLEND_ON");
+            mat.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+            mat.renderQueue = 3000;
+        }
+
         private GameObject CreateOutlinedPrimitive(PrimitiveType type, Color innerColor, float scaleOffset = 0.08f, bool isTransparent = false, bool disableColliders = false)
         {
             // Create Parent (Outline Shell) - Colored Black
@@ -3046,7 +4142,7 @@ namespace Avantris
                 }
                 else
                 {
-                    outlineMat.color = new Color(0.02f, 0.02f, 0.02f, 1f); // solid dark black/border
+                    SetMaterialColorSafe(outlineMat, new Color(0.02f, 0.02f, 0.02f, 1f));
                 }
             }
 
@@ -3067,22 +4163,12 @@ namespace Avantris
                 Material fillMat = innerRenderer.material; // Reuses default pipeline-compatible material!
                 if (isTransparent)
                 {
-                    // Built-in Standard Shader transparency properties
-                    fillMat.SetFloat("_Mode", 3f); // Transparent
-                    
-                    // URP Lit Shader transparency properties
-                    if (fillMat.HasProperty("_Surface")) fillMat.SetFloat("_Surface", 1f); 
-                    if (fillMat.HasProperty("_Blend")) fillMat.SetFloat("_Blend", 0f);
-
-                    fillMat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
-                    fillMat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-                    fillMat.SetInt("_ZWrite", 0);
-                    fillMat.DisableKeyword("_ALPHATEST_ON");
-                    fillMat.EnableKeyword("_ALPHABLEND_ON");
-                    fillMat.DisableKeyword("_ALPHAPREMULTIPLY_ON");
-                    fillMat.renderQueue = 3000;
+                    ConfigureMaterialTransparency(fillMat, innerColor);
                 }
-                fillMat.color = innerColor;
+                else
+                {
+                    SetMaterialColorSafe(fillMat, innerColor);
+                }
             }
 
             // Deactivate and destroy collider structures
@@ -3117,170 +4203,455 @@ namespace Avantris
 
         private void InitializeUnityVoxelVisuals()
         {
-            // Check if infinite ground already exists in the scene
+            // Expand flat ground so it covers the entire battle arena (60m x 60m)
             groundObject = GameObject.Find("InfiniteGround");
             if (groundObject == null)
             {
-                // Spawn flat ground so character doesn't fall straight down on start
+                groundObject = GameObject.Find("[Voxel Combat Ground]");
+            }
+            if (groundObject == null)
+            {
                 groundObject = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 groundObject.name = "[Voxel Combat Ground]";
-                groundObject.transform.position = new Vector3(5f * 1.5f, -0.1f, 5f * 1.5f);
-                groundObject.transform.localScale = new Vector3(30f, 0.2f, 30f);
+                groundObject.transform.position = new Vector3(10f, -0.1f, 10f);
+                groundObject.transform.localScale = new Vector3(60f, 0.2f, 60f);
                 
-                // Set ground material color to dark blue
                 Renderer groundRenderer = groundObject.GetComponent<Renderer>();
                 if (groundRenderer != null)
                 {
-                    Material groundMat = new Material(Shader.Find("Standard"));
-                    groundMat.color = new Color(0.08f, 0.09f, 0.18f, 1f);
+                    Material groundMat = new Material(GetSafeShader(false));
+                    SetMaterialColorSafe(groundMat, new Color(0.08f, 0.09f, 0.18f, 1f));
                     groundRenderer.sharedMaterial = groundMat;
                 }
             }
-
-            // Spawn Player capsule sprite representation with outlines (Colliders completely disabled)
-            playerVisualObject = CreateOutlinedPrimitive(PrimitiveType.Capsule, Color.yellow, 0.08f, false, true);
-            playerVisualObject.name = "[Player Visual Capsule]";
-            playerVisualObject.transform.localScale = new Vector3(0.8f, 0.9f, 0.8f);
-            playerVisualObject.SetActive(false); // Inactive until turn-based grid combat starts
-
-            // Spawn Monster cube sprite representation with outlines (Colliders completely disabled)
-            monsterVisualObject = CreateOutlinedPrimitive(PrimitiveType.Cube, new Color(1f, 0f, 0.33f, 1f), 0.08f, false, true);
-            monsterVisualObject.name = "[Monster Visual Cube]";
-            monsterVisualObject.transform.localScale = new Vector3(1.2f, 1.2f, 1.2f);
-            monsterVisualObject.SetActive(false); // Inactive until turn-based grid combat starts
-
-
-
-            // Spawn Grid Voxel outline cubes (Colliders completely disabled)
-            gridCellVisuals.Clear();
-            for (int x = 0; x < 10; x++)
+            else
             {
-                for (int y = 0; y < 2; y++) // 2 vertical layers
+                // Ensure existing ground is large enough to span the whole battle world
+                if (groundObject.name == "[Voxel Combat Ground]")
                 {
-                    for (int z = 0; z < 10; z++)
-                    {
-                        Vector3Int cell = new Vector3Int(x, y, z);
-                        GameObject cellObj = CreateOutlinedPrimitive(PrimitiveType.Cube, new Color(0.2f, 0.3f, 0.5f, 0.15f), 0.05f, true, true);
-                        cellObj.name = $"[Grid Cell {x},{y},{z}]";
-                        cellObj.transform.position = new Vector3(x * 1.5f + 0.75f, y * 1.5f + 0.75f, z * 1.5f + 0.75f);
-                        cellObj.transform.localScale = new Vector3(1.4f, 1.4f, 1.4f);
+                    groundObject.transform.position = new Vector3(10f, -0.1f, 10f);
+                    groundObject.transform.localScale = new Vector3(60f, 0.2f, 60f);
+                }
+            }
 
-                        gridCellVisuals[cell] = cellObj;
-                        cellObj.SetActive(false);
+            // Clean up any legacy placeholder capsule/cube so they never obscure actual character models
+            var legacyCapsule = GameObject.Find("[Player Visual Capsule]");
+            if (legacyCapsule != null) Destroy(legacyCapsule);
+            var legacyCube = GameObject.Find("[Monster Visual Cube]");
+            if (legacyCube != null) Destroy(legacyCube);
+            playerVisualObject = null;
+            monsterVisualObject = null;
+
+            // Ensure player character renderer remains visible
+            var pRend = GetComponent<MeshRenderer>();
+            if (pRend != null) pRend.enabled = true;
+
+            // Clean up any old individual grid cell objects from earlier passes
+            foreach (var kvp in voxelCellDataMap)
+            {
+                if (kvp.Value != null && kvp.Value.gameObject != null)
+                {
+                    Destroy(kvp.Value.gameObject);
+                }
+            }
+            voxelCellDataMap.Clear();
+            gridCellVisuals.Clear();
+
+            // Build Procedural Line Mesh for the Entire World Grid (Minecraft F3+G Style)
+            // Covers a massive radius around player (192m x 192m = 144 chunks) extending high into sky and ground
+            float cSize = combatSystem != null ? combatSystem.cellSize : 1.0f; // 1.0m per voxel cube
+            int chunkBlocks = 16;
+            float chunkSize = chunkBlocks * cSize; // 16m per chunk
+            int chunkRadius = 6; // 6 chunks in each direction = 12 chunks = 192m span
+            int rangeBlocks = chunkRadius * chunkBlocks; // 96 blocks in each direction (-96 to +96)
+            int minX = -rangeBlocks;
+            int maxX = rangeBlocks;
+            int minZ = -rangeBlocks;
+            int maxZ = rangeBlocks;
+            
+            // Vertical extent: spans from underground (-16m) up to the sky (+64m)
+            float groundY = 0f;
+            float skyY = 64f * cSize;
+            float deepY = -16f * cSize;
+
+            List<Vector3> linePoints = new List<Vector3>();
+            List<Color> lineColors = new List<Color>();
+            List<int> lineIndices = new List<int>();
+
+            // Authentic Minecraft F3+G Colors
+            Color chunkBorderColor = new Color(1.0f, 0.85f, 0.15f, 0.85f); // Bright Gold/Yellow chunk border lines
+            Color chunkCornerColor = new Color(0.25f, 0.60f, 1.0f, 0.95f); // Vibrant Electric Blue chunk corner pillars
+            Color subChunkColor    = new Color(1.0f, 0.70f, 0.10f, 0.45f); // Sub-chunk section horizontal rings (every 16m)
+            Color blockGridColor   = new Color(0.22f, 0.70f, 1.0f, 0.28f); // Crisp subtle Cyan block lines
+            Color groundAccentColor= new Color(0.38f, 0.88f, 1.0f, 0.55f); // Ground grid emphasis (Y = 0)
+
+            void AddLine(Vector3 start, Vector3 end, Color col)
+            {
+                int idx = linePoints.Count;
+                linePoints.Add(start);
+                linePoints.Add(end);
+                lineColors.Add(col);
+                lineColors.Add(col);
+                lineIndices.Add(idx);
+                lineIndices.Add(idx + 1);
+            }
+
+            // 1. Full 1m x 1m Ground Block Grid (Y = 0) across entire 192m x 192m world
+            for (int z = minZ; z <= maxZ; z++)
+            {
+                float zPos = z * cSize;
+                Color col = (z % 16 == 0) ? chunkBorderColor : groundAccentColor;
+                AddLine(new Vector3(minX * cSize, groundY, zPos), new Vector3(maxX * cSize, groundY, zPos), col);
+            }
+            for (int x = minX; x <= maxX; x++)
+            {
+                float xPos = x * cSize;
+                Color col = (x % 16 == 0) ? chunkBorderColor : groundAccentColor;
+                AddLine(new Vector3(xPos, groundY, minZ * cSize), new Vector3(xPos, groundY, maxZ * cSize), col);
+            }
+
+            // 2. Immediate 3D Block Grid around the player (at Y = -2, -1, 1, 2, 3, 4, 8)
+            int localBlockRange = 32; // 64m x 64m immediate block detail
+            int[] detailYLevels = new int[] { -2, -1, 1, 2, 3, 4, 8 };
+            for (int i = 0; i < detailYLevels.Length; i++)
+            {
+                float yPos = detailYLevels[i] * cSize;
+                for (int z = -localBlockRange; z <= localBlockRange; z++)
+                {
+                    float zPos = z * cSize;
+                    Color col = (z % 16 == 0) ? chunkBorderColor : blockGridColor;
+                    AddLine(new Vector3(-localBlockRange * cSize, yPos, zPos), new Vector3(localBlockRange * cSize, yPos, zPos), col);
+                }
+                for (int x = -localBlockRange; x <= localBlockRange; x++)
+                {
+                    float xPos = x * cSize;
+                    Color col = (x % 16 == 0) ? chunkBorderColor : blockGridColor;
+                    AddLine(new Vector3(xPos, yPos, -localBlockRange * cSize), new Vector3(xPos, yPos, localBlockRange * cSize), col);
+                }
+            }
+
+            // 3. Sub-Chunk Section Rings across entire 192m world (at Y = -16, 16, 32, 48, 64)
+            int[] subChunkY = new int[] { -16, 16, 32, 48, 64 };
+            for (int s = 0; s < subChunkY.Length; s++)
+            {
+                float yPos = subChunkY[s] * cSize;
+                for (int z = minZ; z <= maxZ; z += 16)
+                {
+                    AddLine(new Vector3(minX * cSize, yPos, z * cSize), new Vector3(maxX * cSize, yPos, z * cSize), subChunkColor);
+                }
+                for (int x = minX; x <= maxX; x += 16)
+                {
+                    AddLine(new Vector3(x * cSize, yPos, minZ * cSize), new Vector3(x * cSize, yPos, maxZ * cSize), subChunkColor);
+                }
+            }
+
+            // 4. Tall Vertical Chunk Boundary & Corner Pillars (from Y = -16m deep up to +64m sky)
+            for (int x = minX; x <= maxX; x += 16)
+            {
+                float xPos = x * cSize;
+                for (int z = minZ; z <= maxZ; z += 16)
+                {
+                    float zPos = z * cSize;
+                    // Blue pillar at every chunk corner (just like Minecraft F3+G!)
+                    AddLine(new Vector3(xPos, deepY, zPos), new Vector3(xPos, skyY, zPos), chunkCornerColor);
+                }
+            }
+
+            // Vertical lines along chunk boundary walls (every 4m along X and Z chunk edges)
+            for (int x = minX; x <= maxX; x += 16)
+            {
+                float xPos = x * cSize;
+                for (int z = minZ; z <= maxZ; z += 4)
+                {
+                    if (z % 16 != 0) // Skip corners (already blue)
+                    {
+                        AddLine(new Vector3(xPos, deepY, z * cSize), new Vector3(xPos, skyY, z * cSize), chunkBorderColor);
                     }
                 }
             }
+            for (int z = minZ; z <= maxZ; z += 16)
+            {
+                float zPos = z * cSize;
+                for (int x = minX; x <= maxX; x += 4)
+                {
+                    if (x % 16 != 0) // Skip corners (already blue)
+                    {
+                        AddLine(new Vector3(x * cSize, deepY, zPos), new Vector3(x * cSize, skyY, zPos), chunkBorderColor);
+                    }
+                }
+            }
+
+            // 5. Vertical 1m block lines in player's immediate zone (-20 to +20 blocks, Y = 0 to 4)
+            int nearRange = 20;
+            for (int x = -nearRange; x <= nearRange; x++)
+            {
+                float xPos = x * cSize;
+                for (int z = -nearRange; z <= nearRange; z++)
+                {
+                    // Skip if it's already a chunk boundary or corner
+                    if (x % 16 == 0 || z % 16 == 0) continue;
+                    float zPos = z * cSize;
+                    AddLine(new Vector3(xPos, groundY, zPos), new Vector3(xPos, 4f * cSize, zPos), blockGridColor);
+                }
+            }
+
+            if (worldGridMesh == null)
+            {
+                worldGridMesh = new Mesh();
+                worldGridMesh.name = "WorldBattleGridLines";
+            }
+            else
+            {
+                worldGridMesh.Clear();
+            }
+            worldGridMesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+            worldGridMesh.SetVertices(linePoints);
+            worldGridMesh.SetColors(lineColors);
+            worldGridMesh.SetIndices(lineIndices.ToArray(), MeshTopology.Lines, 0);
+            worldGridMesh.UploadMeshData(false);
+
+            if (worldGridMeshObject == null)
+            {
+                worldGridMeshObject = GameObject.Find("[World Battle Grid Mesh]");
+                if (worldGridMeshObject == null)
+                {
+                    worldGridMeshObject = new GameObject("[World Battle Grid Mesh]");
+                }
+            }
+            worldGridMeshFilter = worldGridMeshObject.GetComponent<MeshFilter>();
+            if (worldGridMeshFilter == null) worldGridMeshFilter = worldGridMeshObject.AddComponent<MeshFilter>();
+            worldGridMeshFilter.sharedMesh = worldGridMesh;
+
+            worldGridMeshRenderer = worldGridMeshObject.GetComponent<MeshRenderer>();
+            if (worldGridMeshRenderer == null) worldGridMeshRenderer = worldGridMeshObject.AddComponent<MeshRenderer>();
+
+            if (worldGridLineMaterial == null)
+            {
+                Shader lineShader = Shader.Find("Sprites/Default") ?? Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
+                worldGridLineMaterial = new Material(lineShader);
+                worldGridLineMaterial.color = Color.white; // Multiplies with Minecraft-style vertex colors
+                worldGridLineMaterial.renderQueue = 3100;
+            }
+            worldGridMeshRenderer.sharedMaterial = worldGridLineMaterial;
+            worldGridMeshRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            worldGridMeshRenderer.receiveShadows = false;
+            worldGridMeshObject.SetActive(false);
+
+            // Create shared materials for the dynamic interacted voxel highlight pool
+            if (highlightFillMaterial == null)
+            {
+                Shader fillShader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color");
+                if (fillShader != null)
+                {
+                    highlightFillMaterial = new Material(fillShader);
+                }
+                else
+                {
+                    var tempCube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    highlightFillMaterial = new Material(tempCube.GetComponent<Renderer>().sharedMaterial);
+                    Destroy(tempCube);
+                }
+                ConfigureMaterialTransparency(highlightFillMaterial, new Color(1f, 1f, 1f, 0.25f));
+            }
+            if (highlightLineMaterial == null)
+            {
+                Shader lineShader = Shader.Find("Sprites/Default") ?? Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
+                highlightLineMaterial = new Material(lineShader);
+            }
+        }
+
+        private HighlightCellInstance GetOrCreateHighlightInstance(int index)
+        {
+            while (highlightCellPool.Count <= index)
+            {
+                int i = highlightCellPool.Count;
+                GameObject root = new GameObject($"[Voxel Highlight Cell {i}]");
+                
+                LineRenderer lr = root.AddComponent<LineRenderer>();
+                lr.useWorldSpace = false;
+                lr.startWidth = 0.024f;
+                lr.endWidth = 0.024f;
+                lr.positionCount = 16;
+                lr.SetPositions(BoxWireframePoints);
+                lr.material = highlightLineMaterial;
+                lr.receiveShadows = false;
+                lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+                GameObject fillObj = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                fillObj.name = "InnerFill";
+                fillObj.transform.SetParent(root.transform);
+                fillObj.transform.localPosition = Vector3.zero;
+                fillObj.transform.localRotation = Quaternion.identity;
+                fillObj.transform.localScale = Vector3.one * 0.98f;
+                Destroy(fillObj.GetComponent<Collider>());
+
+                Renderer fillRend = fillObj.GetComponent<Renderer>();
+                fillRend.material = new Material(highlightFillMaterial);
+                fillRend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                fillRend.receiveShadows = false;
+
+                root.SetActive(false);
+                highlightCellPool.Add(new HighlightCellInstance
+                {
+                    rootObject = root,
+                    lineRenderer = lr,
+                    fillRenderer = fillRend
+                });
+            }
+            return highlightCellPool[index];
         }
 
         private void SpawnStaticObstacleVisual(int x, int y, int z, Color color, string name)
         {
+            float cSize = combatSystem != null ? combatSystem.cellSize : 1.0f;
             GameObject obs = CreateOutlinedPrimitive(PrimitiveType.Cube, color, 0.08f);
             obs.name = name;
-            obs.transform.position = new Vector3(x * 1.5f + 0.75f, y * 1.5f + 0.75f, z * 1.5f + 0.75f);
-            obs.transform.localScale = new Vector3(0.8f, 0.8f, 0.8f);
+            obs.transform.position = new Vector3(x * cSize + cSize * 0.5f, y * cSize + cSize * 0.5f, z * cSize + cSize * 0.5f);
+            obs.transform.localScale = new Vector3(cSize * 0.9f, cSize * 0.9f, cSize * 0.9f);
         }
 
         private void UpdateUnityVoxelVisuals()
         {
-            // Sync positions & active states
-            if (playerVisualObject != null)
+            float cSize = combatSystem != null ? combatSystem.cellSize : 1.0f;
+
+            // During skill checks, temporarily close 3D world grid lines and voxel highlights
+            // so the player has zero visual overlap or distraction and can see everything clearly
+            bool isSkillCheckActive = (activeQteType != QteType.None);
+            bool isGridActive = (currentGridMode == GridVisibilityMode.All || isWorldGridToggled);
+            bool showGridMesh = isGridActive && !isSkillCheckActive;
+            bool showHighlights = isGridCombatActive && (currentGridMode != GridVisibilityMode.None) && !isSkillCheckActive;
+
+            if (worldGridMeshObject != null)
             {
-                playerVisualObject.SetActive(isGridCombatActive);
-                if (isGridCombatActive && playerCombatState != null)
+                worldGridMeshObject.SetActive(showGridMesh);
+
+                if (showGridMesh)
                 {
-                    playerVisualObject.transform.position = new Vector3(
-                        playerCombatState.gridPosition.x * 1.5f + 0.75f,
-                        playerCombatState.gridPosition.y * 1.5f + 0.75f,
-                        playerCombatState.gridPosition.z * 1.5f + 0.75f
-                    );
+                    // Snap the grid mesh position to integer multiples of chunkSize (16m) around the player.
+                    // Because all mesh lines and chunk borders have 16m periodicity, snapping by 16m locks every line
+                    // permanently to absolute world coordinates (0, 1, 2, ... 16, 32, 48), with ZERO jitter or sliding,
+                    // allowing the Minecraft-style chunk and block grid to seamlessly fill the entire infinite world!
+                    float chunkSize = 16f * cSize;
+                    float snapX = Mathf.Floor(transform.position.x / chunkSize) * chunkSize;
+                    float snapZ = Mathf.Floor(transform.position.z / chunkSize) * chunkSize;
+                    float snapY = Mathf.Floor(transform.position.y / chunkSize) * chunkSize;
+                    worldGridMeshObject.transform.position = new Vector3(snapX, snapY, snapZ);
                 }
             }
 
-            if (monsterVisualObject != null)
+            if (!showHighlights)
             {
-                monsterVisualObject.SetActive(isGridCombatActive);
-                if (isGridCombatActive && monsterCombatState != null)
+                for (int i = 0; i < highlightCellPool.Count; i++)
                 {
-                    monsterVisualObject.transform.position = new Vector3(
-                        monsterCombatState.gridPosition.x * 1.5f + 0.75f,
-                        monsterCombatState.gridPosition.y * 1.5f + 0.75f,
-                        monsterCombatState.gridPosition.z * 1.5f + 0.75f
-                    );
+                    if (highlightCellPool[i] != null && highlightCellPool[i].rootObject != null && highlightCellPool[i].rootObject.activeSelf)
+                    {
+                        highlightCellPool[i].rootObject.SetActive(false);
+                    }
+                }
+                return;
+            }
+
+            Dictionary<Vector3Int, HighlightCellRequest> requests = new Dictionary<Vector3Int, HighlightCellRequest>();
+
+            // 1. Hero Occupied Cells (including all partial cell overlaps!)
+            if (playerCombatState != null)
+            {
+                List<Vector3Int> heroCells = combatSystem != null
+                    ? combatSystem.GetOccupiedCells(transform.position, 0.5f, 1.8f)
+                    : new List<Vector3Int> { playerCombatState.gridPosition };
+
+                // Clean subtle ground highlight and crisp wireframe (no giant opaque purple/yellow box over hero)
+                Color heroFill = new Color(1.0f, 0.9f, 0.1f, 0.06f);
+                Color heroLine = new Color(1.0f, 0.95f, 0.3f, 0.90f);
+                for (int i = 0; i < heroCells.Count; i++)
+                {
+                    requests[heroCells[i]] = new HighlightCellRequest { fillColor = heroFill, lineColor = heroLine };
                 }
             }
 
-            // Sync grid mode visibility and cell colors
-            foreach (var kvp in gridCellVisuals)
+            // 2. Monster / Boss Occupied Cells (including all partial cell overlaps!)
+            if (monsterCombatState != null)
+            {
+                Vector3 mPos = monsterTransform != null ? monsterTransform.position : (combatSystem != null ? combatSystem.GridToWorld(monsterCombatState.gridPosition) : Vector3.zero);
+                List<Vector3Int> bossCells = combatSystem != null
+                    ? combatSystem.GetOccupiedCells(mPos, 0.75f, 2.0f)
+                    : new List<Vector3Int> { monsterCombatState.gridPosition };
+
+                Color bossFill = new Color(1.0f, 0.12f, 0.25f, 0.08f);
+                Color bossLine = new Color(1.0f, 0.25f, 0.45f, 0.90f);
+                for (int i = 0; i < bossCells.Count; i++)
+                {
+                    requests[bossCells[i]] = new HighlightCellRequest { fillColor = bossFill, lineColor = bossLine };
+                }
+            }
+
+            // 3. Highlighted / Targeted / AoE Cells (Spell aim, Melee strike aim, Taunt cone)
+            if (highlightedCells != null)
+            {
+                for (int i = 0; i < highlightedCells.Count; i++)
+                {
+                    Vector3Int cell = highlightedCells[i];
+                    bool isCollateral = false;
+                    for (int w = 0; w < collateralWarnings.Count; w++)
+                    {
+                        if (collateralWarnings[w].Contains($"[{cell.x}, {cell.y}, {cell.z}]"))
+                        {
+                            isCollateral = true;
+                            break;
+                        }
+                    }
+
+                    Color fillCol;
+                    Color lineCol;
+                    if (isCollateral)
+                    {
+                        fillCol = Color.Lerp(new Color(1f, 0.4f, 0f, 0.40f), new Color(1f, 0f, 0f, 0.60f), Mathf.PingPong(Time.time * 4f, 1f));
+                        lineCol = new Color(1f, 0.25f, 0f, 0.95f);
+                    }
+                    else
+                    {
+                        fillCol = new Color(0.0f, 0.85f, 1.0f, 0.30f);
+                        lineCol = new Color(0.3f, 0.95f, 1.0f, 1.0f);
+                    }
+                    requests[cell] = new HighlightCellRequest { fillColor = fillCol, lineColor = lineCol };
+                }
+            }
+
+            // Render all active highlight requests using pooled instances
+            int reqIndex = 0;
+            foreach (var kvp in requests)
             {
                 Vector3Int cell = kvp.Key;
-                GameObject cellObj = kvp.Value;
+                HighlightCellRequest req = kvp.Value;
+                HighlightCellInstance inst = GetOrCreateHighlightInstance(reqIndex);
 
-                if (cellObj == null) continue;
+                inst.rootObject.transform.position = new Vector3(cell.x * cSize + cSize * 0.5f, cell.y * cSize + cSize * 0.5f, cell.z * cSize + cSize * 0.5f);
+                inst.rootObject.transform.localScale = Vector3.one * cSize;
 
-                bool isInteracting = 
-                    (playerCombatState != null && cell == playerCombatState.gridPosition) ||
-                    (monsterCombatState != null && cell == monsterCombatState.gridPosition) ||
-                    highlightedCells.Contains(cell);
+                inst.lineRenderer.startColor = req.lineColor;
+                inst.lineRenderer.endColor = req.lineColor;
 
-                bool visible = true;
-                if (!isGridCombatActive)
+                // Only render inner fill if it has visible opacity; otherwise keep it invisible
+                if (req.fillColor.a > 0.01f)
                 {
-                    visible = false;
+                    inst.fillRenderer.enabled = true;
+                    SetMaterialColorSafe(inst.fillRenderer.material, req.fillColor);
                 }
-                else if (currentGridMode == GridVisibilityMode.None)
+                else
                 {
-                    visible = false;
-                }
-                else if (currentGridMode == GridVisibilityMode.InteractionOnly && !isInteracting)
-                {
-                    visible = false;
+                    inst.fillRenderer.enabled = false;
                 }
 
-                cellObj.SetActive(visible);
+                if (!inst.rootObject.activeSelf) inst.rootObject.SetActive(true);
+                reqIndex++;
+            }
 
-                if (visible)
+            // Deactivate any unused pooled instances
+            for (int i = reqIndex; i < highlightCellPool.Count; i++)
+            {
+                if (highlightCellPool[i] != null && highlightCellPool[i].rootObject != null && highlightCellPool[i].rootObject.activeSelf)
                 {
-                    Transform innerFill = cellObj.transform.Find("InnerFill");
-                    Renderer cellRenderer = (innerFill != null) ? innerFill.GetComponent<Renderer>() : cellObj.GetComponent<Renderer>();
-                    
-                    if (cellRenderer != null)
-                    {
-                        Color color = new Color(0.2f, 0.3f, 0.5f, 0.15f); // default faint grey/blue
-                        
-                        if (highlightedCells.Contains(cell))
-                        {
-                            bool isCollateral = false;
-                            foreach (var warning in collateralWarnings)
-                            {
-                                if (warning.Contains($"[{cell.x}, {cell.y}, {cell.z}]"))
-                                {
-                                    isCollateral = true;
-                                    break;
-                                }
-                            }
-
-                            if (isCollateral)
-                            {
-                                // Flashing neon orange/red for collateral danger warnings
-                                color = Color.Lerp(new Color(1f, 0.4f, 0f, 0.5f), new Color(1f, 0f, 0f, 0.7f), Mathf.PingPong(Time.time * 4f, 1f));
-                            }
-                            else
-                            {
-                                // Glowing Cyan for targets
-                                color = new Color(0.0f, 0.8f, 1.0f, 0.5f);
-                            }
-                        }
-                        else if (playerCombatState != null && cell == playerCombatState.gridPosition)
-                        {
-                            color = new Color(0.9f, 0.9f, 0.0f, 0.35f);
-                        }
-                        else if (monsterCombatState != null && cell == monsterCombatState.gridPosition)
-                        {
-                            color = new Color(0.9f, 0.0f, 0.3f, 0.35f);
-                        }
-
-                        cellRenderer.material.color = color;
-                    }
+                    highlightCellPool[i].rootObject.SetActive(false);
                 }
             }
         }

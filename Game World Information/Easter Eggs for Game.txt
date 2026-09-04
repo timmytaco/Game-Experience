@@ -1,0 +1,43 @@
+Easter Eggs for Game
+
+Rivers' easter egg
+	Heath's Golden Driver (Tailor-Made) 
+
+		(Golfing NPC that gives this weapon upon quest completed)
+
+			Quest
+				- Finding his missing Kirkland Golf Ball
+		Heath's Golden Driver Attributes
+			Primarily a mele weapon
+				Primary attack
+					- Basic swing
+				Combo options
+					- Down swing into up swing
+					- 2 basic hits into a 360 spin
+				Projectile options  (attack automatically becomes a crit if bounced off of a elevated object and then into the target) 
+					- Happy Gilmore tee & ball setup into driving it at target
+					- You have to time the attack from a meter for the power of the attack and also for the angle
+					- Attack has a 80% percent chance to always slice(curve to the right) and a 18% chance to go straight, also a 2% chance to miss the ball and hit the ground instead, if the 2% percent chance does happen and the club misses the ball and hits the ground, the ground explodes and leaves a huge crater-like divot
+			Golfing NPC gifts you the Un-losable Kirkland Golf Ball
+				- Grants the ability to do projectile attacks with Heath's Golden Driver
+				- The projectile attack has a recharge on it, once the recharge it refilled, the golf ball flies back to the player
+				- After a projectile attack on the target is used, the physics engine will have the golf ball bounce off of the target in the correct direction based off of the place it hits. The player can attempt to circumvent the recharge by using their movement and free object interaction to retrieve the ball and use it again during that turn
+
+Wesley's easter egg
+	Wesley's Golden Dong
+	
+	You have to talk to Rivers to acquire it after completing the quest Dashawn Watson and the Golden Dong
+		
+		(At the end of some type of parkour quest)
+		Rivers will prompt "are you ready" (Rivers is wearing Dashawn Watson Jersey)
+			If answered "yes"
+				You acquire "Wesley's Golden Dong"
+			If answered "no"
+				Rivers says "This is gonna be a happy ending"
+					Then kills player with Wesley's Golden Dong
+		
+		Wesley's Golden Dong Attributes
+			This will act as a projectile weapon until or if ever the player chooses to it as a consumable
+				if they use it as a consumable
+					- For the remainder of the current fight it is used within, the player's health bar doubles
+

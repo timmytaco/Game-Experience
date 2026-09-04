@@ -94,12 +94,13 @@ When walking within **4 meters** of an enemy boss, the game seamlessly transitio
 ```
 
 ### 🎲 Combat Controls & Features:
-* **Grid Movement (`W / A / S / D` or Arrow Keys):** Step tile-by-tile horizontally across 5-foot voxel cells ($1$ tile costs $1$ movement point from your $30\,\text{ft} = 6$ tile turn budget).
+* **Grid Movement (`W / A / S / D` or Arrow Keys):** Move freely or step tile-by-tile horizontally across voxel cells ($1$ tile costs $1$ movement point from your $30\,\text{ft} = 6$ tile turn budget).
 * **3D Elevation (`Q` / `E`):** Ascend into the air ($+1$ layer) if you have flight, or descend underground ($-1$ layer) if you have burrowing.
-* **Grid Visibility Toggle (`G`):** Cycle between **All Voxels**, **Interaction-Only**, or **Hidden Grid**.
+* **Camera Zoom (`Scroll Wheel`):** Smoothly adjust third-person camera distance between $4\,\text{m}$ and $16\,\text{m}$ (default $8.5\,\text{m}$ for high visibility).
+* **Whole-World Grid Toggle (`G`):** Toggle the Minecraft F3+G-style world grid ON/OFF at any time in free roam or combat. Hidden by default. Spans $192\text{m} \times 192\text{m}$ across 144 chunks and 80m vertical elevation with yellow chunk borders, blue corner pillars, and cyan 1m voxel lines.
 * **D&D 5e Action Economy:** Execute `Strike`, `Cast Spell`, `Cast Buff`, `Taunt`, `Dash`, `Dodge`, `Disengage`, and `End Turn`.
 * **Monster Hunter-Style Enemy Health:** Numeric enemy HP is hidden; condition is expressed through descriptive behavioral states and visual animations (`Healthy & Vigilant`, `Battered & Panting`, `Limping & Near Death`).
-* **Active QTEs & Skill Checks:** Precision sweet spot timing bars, Tekken-style fighting combo inputs, rhythmic pulse rings, rune recognition puzzles, and active parry defense counters.
+* **Active QTEs & Skill Checks:** Precision sweet spot timing bars, Tekken-style fighting combo inputs, rhythmic pulse rings, rune recognition puzzles, and active parry defense counters. Grid and distracting HUDs auto-hide during skill checks to guarantee complete focus.
 
 ---
 

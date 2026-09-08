@@ -38,6 +38,24 @@ git lfs pull
 
 ---
 
+## 🌐 Web Companion: Legends of Avantris Information Hub
+
+This repository includes a standalone companion website serving as a complete **Information Hub** for the game, interactive world map, cast directory, and YouTube campaign storylines.
+
+### 🚀 Quick Launch (Web Companion)
+* **PowerShell (Windows)**:
+  ```powershell
+  .\Assets\AvantrisWorldData\launch.ps1
+  ```
+* **Batch Launcher (Double-Click)**:
+  Run `Assets\AvantrisWorldData\launch.bat`
+* **Direct Browser (Zero Dependencies)**:
+  Open `Assets/AvantrisWorldData/index.html` in any web browser!
+* **Full Access & Hosting Guide**:
+  See [WEBSITE_ACCESS_GUIDE.md](file:///c:/Users/heath/Game%20Experience/WEBSITE_ACCESS_GUIDE.md) for full instructions, cross-platform commands (Python, Node/npx, direct browser), and GitHub Pages hosting.
+
+---
+
 ## 🎮 Complete Game Controls
 
 ### 🚶 Free-Roam Exploration & Traversal

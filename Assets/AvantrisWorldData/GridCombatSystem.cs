@@ -7,7 +7,7 @@ namespace Avantris
     public enum AbilityAoEShape { Single, Line, Cone, Blast, ZigZag }
     public enum SavingThrowType { Strength, Dexterity, Constitution, Intelligence, Wisdom, Charisma, None }
     public enum RollModifiers { None, Advantage, Disadvantage }
-    public enum QteType { None, PrecisionTiming, InputCombo, RuneSequence, ActiveDefense, RhythmTempo, ButtonMash, RuneDrawing, OsuTarget }
+    public enum QteType { None, PrecisionTiming, InputCombo, RuneSequence, ActiveDefense, RhythmTempo, ButtonMash, RuneDrawing, OsuTarget, PhysicalStrike }
     public enum QteResult { None, Fail, NormalSuccess, Perfect }
 
     [System.Serializable]

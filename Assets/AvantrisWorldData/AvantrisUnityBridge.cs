@@ -228,6 +228,18 @@ namespace Avantris
         private bool isQteResolutionPending = false;
         private bool isParryCounterTriggered = false;
 
+        // Physical Melee Strike Animation & Timing fields
+        private GameObject physicalWeaponPivot = null;
+        private GameObject physicalWeaponBlade = null;
+        private float physicalStrikeTimer = 0f;
+        private float physicalStrikeDuration = 0.88f; // total animation duration in seconds
+        private float physicalStrikeContactTime = 0.52f; // exact contact moment with enemy
+        private bool physicalStrikeSpacePressed = false;
+        private float physicalStrikePressTime = -1f;
+        private string physicalStrikeFeedback = "";
+        private Color physicalStrikeFeedbackColor = Color.white;
+        private GameObject physicalStrikeImpactVfx = null;
+
         // Defensive QTE target
         private float defenseWindowStart = 0.4f;
         private float defenseWindowEnd = 0.9f;
@@ -975,6 +987,7 @@ namespace Avantris
 
         private void ResetPlayerTurnPools()
         {
+            CleanupPhysicalWeapon();
             int maxMove = playerCombatState.landSpeed;
             if (playerCombatState.canFly && playerCombatState.flySpeed > maxMove) maxMove = playerCombatState.flySpeed;
             if (playerCombatState.canBurrow && playerCombatState.burrowSpeed > maxMove) maxMove = playerCombatState.burrowSpeed;
@@ -1354,44 +1367,52 @@ namespace Avantris
             currentCombatStep = CombatStep.Striking;
             combatTimer = 0.35f;
 
-            // Attack roll calculation in 3D with QTE modifiers
+            // Attack roll calculation in 3D: D&D 5e AC Check with timing-modulated Critical Hit Chance
             int roll = 0;
             bool isCrit = false;
-            int bonus = Mathf.FloorToInt((playerCombatState.stats.strength - 10) / 2f);
-            bool hit = false;
+            int strMod = Mathf.FloorToInt((playerCombatState.stats.strength - 10) / 2f);
+            int bonus = strMod;
+            bool hit = combatSystem != null 
+                ? combatSystem.PerformAttackRoll(playerCombatState, monsterCombatState, bonus, RollModifiers.None, out roll, out isCrit)
+                : ((roll = UnityEngine.Random.Range(1, 21)) + bonus >= (monsterCombatState != null && monsterCombatState.stats != null ? monsterCombatState.stats.armorClass : 14));
 
-            if (currentQteResult == QteResult.Perfect)
-            {
-                hit = true;
-                isCrit = true;
-                Debug.Log("🎯 PERFECT TIMING! Slashing strike is a guaranteed Critical Hit!");
-            }
-            else if (currentQteResult == QteResult.NormalSuccess)
-            {
-                bonus += 2;
-                hit = combatSystem.PerformAttackRoll(playerCombatState, monsterCombatState, bonus, RollModifiers.None, out roll, out isCrit);
-                Debug.Log($"[QTE Attack Boost] Timing check succeeded! +2 to hit. Hit? {hit}");
-            }
-            else // QteResult.Fail
-            {
-                hit = false;
-                playerHasReaction = false; // lost reaction balance
-                Debug.LogWarning("💥 [QTE Ruthless Fail] Mistimed Slash! Auto-miss and lost Reaction balance until next turn!");
-            }
+            int targetAC = (monsterCombatState != null && monsterCombatState.stats != null) ? monsterCombatState.stats.armorClass : 14;
 
             if (hit)
             {
+                // Modulate Critical Hit based on Spacebar timing precision:
+                if (currentQteResult == QteResult.Perfect)
+                {
+                    // Exact frame contact: Guaranteed Critical Hit!
+                    isCrit = true;
+                    Debug.Log($"🎯 PERFECT TIMING! Slashing strike is a guaranteed Critical Hit! (Roll: {roll} + {bonus} vs AC {targetAC})");
+                }
+                else if (currentQteResult == QteResult.NormalSuccess)
+                {
+                    // Good timing: Crit chance boosted to 35%
+                    isCrit = isCrit || (roll >= 14) || (UnityEngine.Random.value <= 0.35f);
+                    Debug.Log($"⚔️ SOLID TIMING! Attack landed with boosted critical chance (Crit: {isCrit}, Roll: {roll} + {bonus} vs AC {targetAC}).");
+                }
+                else // QteResult.Fail or mistimed
+                {
+                    // Mistimed timing: Crit chance reduced to natural 20 only
+                    isCrit = (roll == 20);
+                    Debug.LogWarning($"⚠️ MISTIMED TIMING! Attack landed on AC, but critical chance was reduced (Crit: {isCrit}, Roll: {roll} + {bonus} vs AC {targetAC}).");
+                }
+
                 // 1d8 weapon damage (double dice count if critical hit)
                 int diceCount = isCrit ? 2 : 1;
                 int dmg = 0;
                 for (int i = 0; i < diceCount; i++) dmg += UnityEngine.Random.Range(1, 9);
                 dmg += bonus;
 
-                // Apply QTE decay factor and speed bonus multiplier
+                // Apply speed / decay multiplier
                 dmg = Mathf.Max(1, Mathf.RoundToInt(dmg * qteDecayMultiplier * qteSpeedBonusMultiplier));
 
                 monsterCombatState.currentHP = Mathf.Max(0, monsterCombatState.currentHP - dmg);
-                Debug.Log($"[Strike] {(isCrit ? "CRITICAL HIT! " : "")}Dealt {dmg} damage to {monsterCombatState.name} (Time-Decay: {qteDecayMultiplier:F2}x)! (HP: {monsterCombatState.currentHP}/{monsterCombatState.maxHP})");
+                string critLabel = isCrit ? "💥 CRITICAL HIT!" : "⚔️ HIT!";
+                ShowActionFeedback($"{critLabel} Dealt {dmg} DMG to {monsterCombatState.name}!");
+                Debug.Log($"[Strike] {(isCrit ? "CRITICAL HIT! " : "")}Dealt {dmg} damage to {monsterCombatState.name}! (HP: {monsterCombatState.currentHP}/{monsterCombatState.maxHP})");
                 
                 if (monsterCombatState.currentHP <= 0)
                 {
@@ -1400,7 +1421,8 @@ namespace Avantris
             }
             else
             {
-                Debug.Log($"[Strike] MISS! {monsterCombatState.name} dodges.");
+                ShowActionFeedback($"💨 MISS! Attack roll ({roll + bonus}) failed to beat AC {targetAC}.");
+                Debug.Log($"[Strike] MISS! Attack roll {roll + bonus} did not beat AC {targetAC}. {monsterCombatState.name} dodged.");
             }
         }
 
@@ -1611,6 +1633,7 @@ namespace Avantris
 
         private void ResolveCombatVictory()
         {
+            CleanupPhysicalWeapon();
             isGridCombatActive = false;
             isCombatIntroActive = false;
             isQteInPrepPhase = false;
@@ -2100,8 +2123,8 @@ namespace Avantris
                 return;
             }
 
-            // 1. Check timer rules (PrecisionTiming and ActiveDefense run indefinitely with decay)
-            if (activeQteType != QteType.PrecisionTiming && activeQteType != QteType.ActiveDefense)
+            // 1. Check timer rules (PrecisionTiming, ActiveDefense, and PhysicalStrike manage custom timing)
+            if (activeQteType != QteType.PrecisionTiming && activeQteType != QteType.ActiveDefense && activeQteType != QteType.PhysicalStrike)
             {
                 qteTimer -= Time.deltaTime;
                 if (qteTimer <= 0f)
@@ -2145,6 +2168,12 @@ namespace Avantris
 
             switch (activeQteType)
             {
+                case QteType.PhysicalStrike:
+                    {
+                        UpdatePhysicalStrike();
+                    }
+                    break;
+
                 case QteType.PrecisionTiming:
                     {
                         float speed = 2.0f * (1.0f + qteBounceCount * 0.4f);
@@ -2523,8 +2552,20 @@ namespace Avantris
         {
             isQteInPrepPhase = false;
             qteTimeSpent = 0f;
+            if (activeQteType == QteType.PhysicalStrike)
+            {
+                Cursor.lockState = CursorLockMode.Locked;
+                Cursor.visible = false;
+                physicalStrikeSpacePressed = false;
+                physicalStrikePressTime = -1f;
+                physicalStrikeFeedback = "";
+                physicalStrikeFeedbackColor = Color.white;
+                physicalStrikeTimer = 0f;
+                SpawnPhysicalWeapon();
+                Debug.Log("[Physical Strike] Swing animation starting! Tap [SPACE] on impact.");
+            }
             // For mouse-based QTEs, ensure cursor remains unlocked and visible
-            if (activeQteType == QteType.RuneDrawing || activeQteType == QteType.OsuTarget || (activeQteType == QteType.RuneSequence && pendingQteAction == PendingActionType.CastBuff))
+            else if (activeQteType == QteType.RuneDrawing || activeQteType == QteType.OsuTarget || (activeQteType == QteType.RuneSequence && pendingQteAction == PendingActionType.CastBuff))
             {
                 Cursor.lockState = CursorLockMode.None;
                 Cursor.visible = true;
@@ -2541,6 +2582,7 @@ namespace Avantris
         {
             isQteInPrepPhase = false;
             activeQteType = QteType.None;
+            CleanupPhysicalWeapon();
             if (pendingQteAction == PendingActionType.Taunt)
             {
                 playerHasBonusAction = true;
@@ -2556,27 +2598,232 @@ namespace Avantris
             Cursor.visible = true;
         }
 
+        private void SpawnPhysicalWeapon()
+        {
+            CleanupPhysicalWeapon();
+
+            // Root Pivot at player's right shoulder/hand
+            physicalWeaponPivot = new GameObject("PhysicalWeaponPivot");
+            Vector3 origin = transform.position + transform.right * 0.42f + Vector3.up * 1.05f;
+            physicalWeaponPivot.transform.position = origin;
+            physicalWeaponPivot.transform.rotation = transform.rotation;
+
+            // Long rectangular blade (e.g. 1.5m length, 0.14m width, 0.06m thickness)
+            physicalWeaponBlade = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            physicalWeaponBlade.name = "PhysicalWeaponBlade";
+            Destroy(physicalWeaponBlade.GetComponent<Collider>());
+            physicalWeaponBlade.transform.SetParent(physicalWeaponPivot.transform, false);
+            physicalWeaponBlade.transform.localScale = new Vector3(0.14f, 1.5f, 0.06f);
+            physicalWeaponBlade.transform.localPosition = new Vector3(0f, 0.75f, 0f);
+            physicalWeaponBlade.transform.localRotation = Quaternion.identity;
+
+            // Rectangular crossguard
+            GameObject hilt = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            hilt.name = "PhysicalWeaponHilt";
+            Destroy(hilt.GetComponent<Collider>());
+            hilt.transform.SetParent(physicalWeaponPivot.transform, false);
+            hilt.transform.localScale = new Vector3(0.42f, 0.08f, 0.12f);
+            hilt.transform.localPosition = new Vector3(0f, 0.04f, 0f);
+
+            // Shaders and materials (Safe URP shaders, no magenta/purple)
+            Material bladeMat = new Material(GetSafeShader());
+            SetMaterialColorSafe(bladeMat, new Color(0.85f, 0.94f, 1.0f)); // sleek radiant silver/steel
+            var bladeRend = physicalWeaponBlade.GetComponent<MeshRenderer>();
+            if (bladeRend != null) bladeRend.material = bladeMat;
+
+            Material hiltMat = new Material(GetSafeShader());
+            SetMaterialColorSafe(hiltMat, new Color(0.85f, 0.68f, 0.22f)); // gilded bronze crossguard
+            var hiltRend = hilt.GetComponent<MeshRenderer>();
+            if (hiltRend != null) hiltRend.material = hiltMat;
+        }
+
+        private void CleanupPhysicalWeapon()
+        {
+            if (physicalWeaponPivot != null)
+            {
+                Destroy(physicalWeaponPivot);
+                physicalWeaponPivot = null;
+                physicalWeaponBlade = null;
+            }
+            if (physicalStrikeImpactVfx != null)
+            {
+                Destroy(physicalStrikeImpactVfx);
+                physicalStrikeImpactVfx = null;
+            }
+        }
+
+        private void OnDestroy()
+        {
+            CleanupPhysicalWeapon();
+        }
+
+        private void SpawnImpactEffect(bool isPerfect)
+        {
+            if (physicalStrikeImpactVfx != null) Destroy(physicalStrikeImpactVfx);
+            if (monsterTransform == null) return;
+
+            Vector3 impactPos = monsterTransform.position + Vector3.up * 1.0f;
+            physicalStrikeImpactVfx = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            Destroy(physicalStrikeImpactVfx.GetComponent<Collider>());
+            physicalStrikeImpactVfx.transform.position = impactPos;
+            physicalStrikeImpactVfx.transform.localScale = isPerfect ? Vector3.one * 0.9f : Vector3.one * 0.5f;
+
+            Material mat = new Material(GetSafeShader());
+            SetMaterialColorSafe(mat, isPerfect ? new Color(0.2f, 0.95f, 1f, 0.9f) : new Color(1f, 0.85f, 0.25f, 0.9f));
+            var rend = physicalStrikeImpactVfx.GetComponent<MeshRenderer>();
+            if (rend != null) rend.material = mat;
+            Destroy(physicalStrikeImpactVfx, 0.35f);
+        }
+
+        private void UpdatePhysicalStrike()
+        {
+            if (physicalWeaponPivot == null)
+            {
+                SpawnPhysicalWeapon();
+            }
+
+            physicalStrikeTimer += Time.deltaTime;
+            qteTimer = Mathf.Max(0f, physicalStrikeDuration - physicalStrikeTimer);
+            float progress = Mathf.Clamp01(physicalStrikeTimer / physicalStrikeDuration);
+
+            // Keep player facing monster
+            if (monsterTransform != null)
+            {
+                Vector3 lookDir = monsterTransform.position - transform.position;
+                lookDir.y = 0;
+                if (lookDir.sqrMagnitude > 0.001f)
+                {
+                    transform.rotation = Quaternion.LookRotation(lookDir.normalized);
+                }
+            }
+
+            // Real-time Spacebar timing detection
+            if (!physicalStrikeSpacePressed && (AvantrisInput.GetKeyDown(KeyCode.Space) || AvantrisInput.GetMouseButtonDown(0)))
+            {
+                physicalStrikeSpacePressed = true;
+                physicalStrikePressTime = physicalStrikeTimer;
+                float timeDiff = Mathf.Abs(physicalStrikePressTime - physicalStrikeContactTime);
+
+                // Exact frame or few frames around contact (0.52s):
+                if (timeDiff <= 0.075f)
+                {
+                    currentQteResult = QteResult.Perfect;
+                    physicalStrikeFeedback = "🎯 PERFECT IMPACT! GUARANTEED CRITICAL HIT!";
+                    physicalStrikeFeedbackColor = new Color(0.2f, 0.95f, 1.0f);
+                    SpawnImpactEffect(true);
+                }
+                else if (timeDiff <= 0.18f)
+                {
+                    currentQteResult = QteResult.NormalSuccess;
+                    physicalStrikeFeedback = "⚔️ SOLID HIT! CRITICAL CHANCE BOOSTED!";
+                    physicalStrikeFeedbackColor = new Color(0.3f, 0.92f, 0.45f);
+                    SpawnImpactEffect(false);
+                }
+                else
+                {
+                    currentQteResult = QteResult.Fail;
+                    if (physicalStrikePressTime < physicalStrikeContactTime)
+                    {
+                        physicalStrikeFeedback = "⚠️ TOO EARLY! Swung before contact!";
+                    }
+                    else
+                    {
+                        physicalStrikeFeedback = "⚠️ TOO LATE! Swung after contact!";
+                    }
+                    physicalStrikeFeedbackColor = new Color(1.0f, 0.35f, 0.35f);
+                }
+
+                Debug.Log($"[Physical Strike Timing] Tapped at {physicalStrikePressTime:F2}s (Target: {physicalStrikeContactTime:F2}s, Diff: {timeDiff:F3}s) -> {currentQteResult}");
+            }
+
+            // Animate 3D physical weapon along swing arc
+            if (physicalWeaponPivot != null)
+            {
+                Vector3 shoulderOrigin = transform.position + transform.right * 0.42f + Vector3.up * 1.05f;
+                Quaternion lookAtMonster = transform.rotation;
+
+                if (progress < 0.40f)
+                {
+                    // Phase 1: Wind-Up (bring the rectangle backwards over the right shoulder)
+                    float tWindup = progress / 0.40f;
+                    float smoothW = Mathf.SmoothStep(0f, 1f, tWindup);
+
+                    Vector3 readyPos = shoulderOrigin + transform.forward * 0.2f;
+                    Vector3 windupPos = shoulderOrigin - transform.forward * 0.40f + Vector3.up * 0.35f + transform.right * 0.15f;
+
+                    Quaternion readyRot = lookAtMonster * Quaternion.Euler(20f, 15f, -10f);
+                    Quaternion windupRot = lookAtMonster * Quaternion.Euler(-70f, -40f, -30f); // blade pointed back and up
+
+                    physicalWeaponPivot.transform.position = Vector3.Lerp(readyPos, windupPos, smoothW);
+                    physicalWeaponPivot.transform.rotation = Quaternion.Slerp(readyRot, windupRot, smoothW);
+                }
+                else if (progress < 0.76f)
+                {
+                    // Phase 2: Forward Swing (powerful arc forward towards enemy)
+                    float tSwing = (progress - 0.40f) / (0.76f - 0.40f);
+                    float swingCurve = Mathf.Pow(tSwing, 1.4f); // slight acceleration into impact
+
+                    Vector3 windupPos = shoulderOrigin - transform.forward * 0.40f + Vector3.up * 0.35f + transform.right * 0.15f;
+                    Vector3 forwardSlashPos = shoulderOrigin + transform.forward * 0.85f - Vector3.up * 0.15f - transform.right * 0.20f;
+
+                    Quaternion windupRot = lookAtMonster * Quaternion.Euler(-70f, -40f, -30f);
+                    // Slashes forward and across from high-right to low-left across the enemy
+                    Quaternion slashRot = lookAtMonster * Quaternion.Euler(45f, 55f, 40f);
+
+                    physicalWeaponPivot.transform.position = Vector3.Lerp(windupPos, forwardSlashPos, swingCurve);
+                    physicalWeaponPivot.transform.rotation = Quaternion.Slerp(windupRot, slashRot, swingCurve);
+                }
+                else
+                {
+                    // Phase 3: Follow-through and hold
+                    float tRecovery = (progress - 0.76f) / 0.24f;
+                    Vector3 forwardSlashPos = shoulderOrigin + transform.forward * 0.85f - Vector3.up * 0.15f - transform.right * 0.20f;
+                    Vector3 settlePos = shoulderOrigin + transform.forward * 0.45f;
+                    Quaternion slashRot = lookAtMonster * Quaternion.Euler(45f, 55f, 40f);
+                    Quaternion settleRot = lookAtMonster * Quaternion.Euler(15f, 15f, 0f);
+
+                    physicalWeaponPivot.transform.position = Vector3.Lerp(forwardSlashPos, settlePos, Mathf.SmoothStep(0f, 1f, tRecovery));
+                    physicalWeaponPivot.transform.rotation = Quaternion.Slerp(slashRot, settleRot, Mathf.SmoothStep(0f, 1f, tRecovery));
+                }
+            }
+
+            // Finish animation
+            if (physicalStrikeTimer >= physicalStrikeDuration)
+            {
+                if (!physicalStrikeSpacePressed)
+                {
+                    currentQteResult = QteResult.Fail;
+                    physicalStrikeFeedback = "❌ MISSED TIMING! (No Spacebar pressed)";
+                    Debug.LogWarning("[Physical Strike] No input received during swing! Result: Fail.");
+                }
+
+                CleanupPhysicalWeapon();
+                ResolveQte(currentQteResult);
+            }
+        }
+
         private void StartOffensiveStrikeQte()
         {
-            activeQteType = QteType.PrecisionTiming;
-            qteDuration = 1.5f;
+            activeQteType = QteType.PhysicalStrike;
+            qteDuration = 0.88f;
             qteTimer = qteDuration;
-            timingBarValue = 0f;
-            timingBarDirection = 1f;
             currentQteResult = QteResult.None;
             isQteResolutionPending = false;
             pendingQteAction = PendingActionType.Strike;
             qteTimeSpent = 0f;
             qteBounceCount = 0;
             qteDecayMultiplier = 1.0f;
+            qteSpeedBonusMultiplier = 1.0f;
 
             EnterQtePrepPhase(
-                "⚔️ MELEE STRIKE - PRECISION TIMING",
+                "⚔️ PHYSICAL MELEE STRIKE",
                 "⌨️ KEYBOARD [SPACE]",
-                "A timing needle will sweep back and forth above your hero.\n\n" +
-                "• Tap <b>[SPACE]</b> when the needle lands in the <color=#4ade80>GREEN Sweet Spot</color> or <color=#38bdf8>CYAN Perfect Spot</color>.\n" +
-                "• <i>With each bounce, the needle speeds up by +40%!</i>",
-                "Place your thumb or finger comfortably on the [SPACE] bar now."
+                "Your hero will pull back a massive rectangular blade and swing it directly at the enemy!\n\n" +
+                "• Watch the 3D blade swing forward in real time.\n" +
+                "• Tap <b>[SPACE]</b> on the exact frame the blade strikes the enemy.\n" +
+                "• <b>Exact contact</b> guarantees a <b>Critical Hit</b>!\n" +
+                "• Must meet or beat target's Armor Class (AC) to hit.",
+                "Get ready! Press [SPACE] or [Enter] to initiate the swing!"
             );
         }
 
@@ -2846,6 +3093,8 @@ namespace Avantris
 
         private string GetQteDisplayTitle()
         {
+            if (activeQteType == QteType.PhysicalStrike)
+                return "⚔️ <color=#ffffff>PHYSICAL MELEE STRIKE</color> <color=#38bdf8>(Timing Check)</color>";
             if (activeQteType == QteType.PrecisionTiming)
                 return $"🎯 <color=#ffffff>STRIKE PRECISION TIMING</color> <color=#94a3b8>({qteDecayMultiplier:F2}x)</color>";
             if (activeQteType == QteType.ActiveDefense)
@@ -2927,7 +3176,93 @@ namespace Avantris
             GUI.DrawTexture(new Rect(qteX, qteY + 27f, qteWidth * timerPercent, 3f), Texture2D.whiteTexture);
             GUI.color = Color.white;
 
-            if (activeQteType == QteType.PrecisionTiming || activeQteType == QteType.ActiveDefense)
+            if (activeQteType == QteType.PhysicalStrike)
+            {
+                float barWidth = qteWidth - 32f;
+                float barHeight = 36f;
+                float barX = qteX + 16f;
+                float barY = qteY + 38f;
+
+                // 1. Dark Background Track
+                GUI.color = new Color(0.06f, 0.08f, 0.12f, 0.98f);
+                GUI.DrawTexture(new Rect(barX, barY, barWidth, barHeight), Texture2D.whiteTexture);
+
+                // 2. Crisp Border Outline
+                GUI.color = new Color(0.35f, 0.70f, 0.95f, 0.95f);
+                GUI.DrawTexture(new Rect(barX, barY, barWidth, 2f), Texture2D.whiteTexture); // top
+                GUI.DrawTexture(new Rect(barX, barY + barHeight - 2f, barWidth, 2f), Texture2D.whiteTexture); // bottom
+                GUI.DrawTexture(new Rect(barX, barY, 2f, barHeight), Texture2D.whiteTexture); // left
+                GUI.DrawTexture(new Rect(barX + barWidth - 2f, barY, 2f, barHeight), Texture2D.whiteTexture); // right
+
+                // 3. Good zone (+/- 0.18s) and Sweet Spot (+/- 0.075s)
+                float goodNormStart = Mathf.Clamp01((physicalStrikeContactTime - 0.18f) / physicalStrikeDuration);
+                float goodNormEnd = Mathf.Clamp01((physicalStrikeContactTime + 0.18f) / physicalStrikeDuration);
+                float contactNormStart = Mathf.Clamp01((physicalStrikeContactTime - 0.075f) / physicalStrikeDuration);
+                float contactNormEnd = Mathf.Clamp01((physicalStrikeContactTime + 0.075f) / physicalStrikeDuration);
+
+                // Draw Good Zone (Green)
+                float goodLeftX = barX + goodNormStart * barWidth;
+                float goodW = (goodNormEnd - goodNormStart) * barWidth;
+                GUI.color = new Color(0.20f, 0.80f, 0.40f, 0.70f);
+                GUI.DrawTexture(new Rect(goodLeftX, barY + 2f, goodW, barHeight - 4f), Texture2D.whiteTexture);
+
+                // Draw Perfect Spot (Cyan)
+                float sweetX = barX + contactNormStart * barWidth;
+                float sweetW = (contactNormEnd - contactNormStart) * barWidth;
+                GUI.color = new Color(0.08f, 0.88f, 1.0f, 1.0f);
+                GUI.DrawTexture(new Rect(sweetX, barY + 2f, sweetW, barHeight - 4f), Texture2D.whiteTexture);
+
+                // 4. Moving Swing Cursor Needle (Yellow / Gold)
+                float curProgress = Mathf.Clamp01(physicalStrikeTimer / physicalStrikeDuration);
+                float curX = barX + curProgress * barWidth;
+                GUI.color = new Color(1.0f, 0.90f, 0.25f, 1.0f);
+                GUI.DrawTexture(new Rect(curX - 3f, barY - 6f, 6f, barHeight + 12f), Texture2D.whiteTexture);
+
+                // If tapped, show tapped position marker
+                if (physicalStrikeSpacePressed && physicalStrikePressTime >= 0f)
+                {
+                    float tapX = barX + Mathf.Clamp01(physicalStrikePressTime / physicalStrikeDuration) * barWidth;
+                    GUI.color = physicalStrikeFeedbackColor;
+                    GUI.DrawTexture(new Rect(tapX - 4f, barY - 9f, 8f, barHeight + 18f), Texture2D.whiteTexture);
+                }
+
+                GUI.color = Color.white;
+
+                // 5. Dynamic instruction / result text below bar
+                GUIStyle statusStyle = new GUIStyle(GUI.skin.label)
+                {
+                    richText = true,
+                    fontSize = 13,
+                    alignment = TextAnchor.MiddleCenter,
+                    fontStyle = FontStyle.Bold
+                };
+
+                string statusMessage;
+                if (physicalStrikeSpacePressed)
+                {
+                    statusMessage = $"<color=#{ColorUtility.ToHtmlStringRGB(physicalStrikeFeedbackColor)}><b>{physicalStrikeFeedback}</b></color>";
+                }
+                else if (physicalStrikeTimer >= (physicalStrikeContactTime - 0.12f) && physicalStrikeTimer <= (physicalStrikeContactTime + 0.12f))
+                {
+                    statusMessage = "<size=14><color=#facc15><b>💥 IMPACT IMMINENT! TAP [SPACE] NOW! 💥</b></color></size>";
+                }
+                else if (physicalStrikeTimer < physicalStrikeContactTime)
+                {
+                    statusMessage = "<color=#38bdf8>Winding back... Watch the 3D blade swing towards the enemy!</color>";
+                }
+                else
+                {
+                    statusMessage = "<color=#94a3b8>Follow-through...</color>";
+                }
+
+                GUI.Label(new Rect(barX, barY + barHeight + 6f, barWidth, 30f), statusMessage, statusStyle);
+
+                // Legend
+                GUIStyle legendStyle = new GUIStyle(GUI.skin.label) { richText = true, fontSize = 11, alignment = TextAnchor.MiddleCenter };
+                string legend = "<color=#38bdf8>■ EXACT FRAME (100% Critical Hit)</color>   <color=#4ade80>■ CONTACT ZONE (+35% Crit)</color>   <color=#ef4444>■ OFF-TIME (Reduced)</color>";
+                GUI.Label(new Rect(barX, barY + barHeight + 36f, barWidth, 20f), legend, legendStyle);
+            }
+            else if (activeQteType == QteType.PrecisionTiming || activeQteType == QteType.ActiveDefense)
             {
                 float barWidth = qteWidth - 32f;
                 float barHeight = 40f;
@@ -3971,7 +4306,7 @@ namespace Avantris
             else if (aimingType == "Strike")
             {
                 GUI.enabled = isStrikeInRange;
-                if (GUI.Button(new Rect(aimX + 18f, btnY, 235f, 34f), "[1/Enter] Slash"))
+                if (GUI.Button(new Rect(aimX + 18f, btnY, 235f, 34f), "[1/Enter] Physical Strike"))
                 {
                     isAimingAttack = false;
                     StartOffensiveStrikeQte();

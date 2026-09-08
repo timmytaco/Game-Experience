@@ -806,6 +806,7 @@ document.addEventListener("DOMContentLoaded", () => {
     renderDatabaseElementsList();
     renderQuestSetup();
     renderTimeline();
+    initInformationHub();
 });
 
 // Load database from localStorage or use defaults
@@ -838,6 +839,7 @@ function resetDatabaseToDefault() {
         renderCampaignTabs();
         renderCodex();
         renderQuestSetup();
+        initInformationHub();
         alert("Lore database reset successfully!");
     }
 }
@@ -851,13 +853,845 @@ function switchTab(tabName) {
     document.querySelectorAll(".nav-tab").forEach(tab => tab.classList.remove("active"));
     
     // Show active section
-    document.getElementById(`section-${tabName}`).classList.add("active");
-    document.getElementById(`tab-${tabName}`).classList.add("active");
+    const sec = document.getElementById(`section-${tabName}`);
+    if (sec) sec.classList.add("active");
+    const tab = document.getElementById(`tab-${tabName}`);
+    if (tab) tab.classList.add("active");
 
-    if (tabName === "adventure") {
+    if (tabName === "worldmap") {
+        renderWorldMap();
+    } else if (tabName === "storyhub") {
+        renderStoryHub();
+    } else if (tabName === "cast") {
+        renderCastHub();
+    } else if (tabName === "adventure") {
         renderQuestSetup();
     } else if (tabName === "timeline") {
         renderTimeline();
+    }
+}
+
+// ==========================================
+// 4B. INFORMATION HUB: DATASETS & LOGIC
+// ==========================================
+const CAST_MEMBERS = [
+    {
+        id: "richie",
+        name: "Richie Gilder",
+        role: "Co-Founder • Dungeon Master • Player",
+        avatarIcon: "🐊",
+        quote: "A contract signed in blood is just a friendly agreement between business partners, cher!",
+        playstyle: "Richie is known for his razor-sharp comedic timing, deep Southern accents, theatrical charisma, and cunning strategic instincts. He masterminds morally dubious, hyper-charismatic schemers who somehow win over everyone they swindle.",
+        characters: [
+            { id: "kremy-lecroux", name: "Kremy Lecroux", campaign: "Once Upon a Witchlight", desc: "Crocodilefolk Warlock & Carnival Ringleader" },
+            { id: "briggsy-kratch", name: "Briggsy Kratch", campaign: "Edge of Midnight", desc: "Jinxcursed Walking Corpse Warlock" },
+            { id: "jornir", name: "Jornir", campaign: "Icebound", desc: "Firbolg Circle of the Land Tundra Druid" },
+            { id: "paladin-poros", name: "Paladin Poros of Malthea", campaign: "Shroud Over Saltmarsh", desc: "Aasimar Paladin (Oath of Glory)" },
+            { id: "toa-kamanui", name: "Toa Kamanui", campaign: "Beneath Dark Wings", desc: "Goliath Ancestral Guardian Barbarian" },
+            { id: "rodek-stonehearth", name: "Rodek Stonehearth", campaign: "Prime", desc: "Dwarven Master Smith & Cleric" },
+            { id: "captain-pyke", name: "Captain Pyke", campaign: "Stardust Rhapsody", desc: "Gruff Space Bounty Hunter" },
+            { id: "grumley", name: "Grumley", campaign: "Uprooted", desc: "Badger Cook & Frying Pan Barbarian" }
+        ],
+        dmCredits: ["Beneath Dark Wings (Skyports & Aether Reefs)", "Stardust Rhapsody (Cosmic Space Opera)"]
+    },
+    {
+        id: "mikey",
+        name: "Mikey Gilder",
+        role: "Co-Founder • Dungeon Master • Player",
+        avatarIcon: "🐸",
+        quote: "Gricko eat the shiny bug? Gricko eat the shiny bug!",
+        playstyle: "The quintessential embodiment of comedic chaos, unhinged goblin voices, and breathtaking improvised absurdity. Mikey brings unparalleled energy to every session, playing everything from feral illiterate goblins to scholarly diviners and terrifying jesters.",
+        characters: [
+            { id: "gricko-grimgrin", name: "Gricko Grimgrin", campaign: "Once Upon a Witchlight", desc: "Feral Goblin Moon Druid & Frog King" },
+            { id: "jericho-sticks", name: "Jericho Sticks", campaign: "Edge of Midnight", desc: "Enchanted Scarecrow Bard of Whispers" },
+            { id: "barnabos-dreadwake", name: "Barnabos the Dreadwake", campaign: "Icebound", desc: "Subzero Triton Beast Barbarian" },
+            { id: "professor-azran", name: "Professor Clayton Azran", campaign: "Curse of Strahdanya", desc: "Eccentric Divination Wizard & Scholar" },
+            { id: "chuckles-clown", name: "Chuckles the Clown", campaign: "Once Upon a Witchlight", desc: "Vengeful Ghost Jester & Boss Encounter" },
+            { id: "chuckles-space", name: "Chuckles (Space Clone)", campaign: "Stardust Rhapsody", desc: "Digitized Galactic Trickster Jester" }
+        ],
+        dmCredits: ["Curse of Strahdanya (Gothic Barovia)", "Prime (The Convergence)", "Uprooted", "Neon Odyssey"]
+    },
+    {
+        id: "derek",
+        name: "Derek Hudson",
+        role: "Player • Lead Visual Artist & Designer",
+        avatarIcon: "🐅",
+        quote: "Darling, your fashion sense is a worse curse than anything the Hourglass Coven could concoct.",
+        playstyle: "Derek blends high-fashion drama, breathtaking roleplay finesse, and deadpan comedic snark. He crafts visually dazzling spellcasters and sleek, nimble infiltrators whose flair for aesthetics is matched only by their lethality.",
+        characters: [
+            { id: "morning-frost", name: "Morning Frost", campaign: "Once Upon a Witchlight", desc: "Flamboyant Tiger Tabaxi Mystic Mind Sorcerer" },
+            { id: "lethica-nightborne", name: "Lethica Nightborne", campaign: "Edge of Midnight", desc: "Sombre Twilight Elf Cleric of Stryga" },
+            { id: "bitsy", name: "Bitsy", campaign: "Uprooted", desc: "Needle-Wielding Field Mouse Swashbuckler" },
+            { id: "monty-crumb", name: "Montgomery 'Monty' Crumb", campaign: "Shroud Over Saltmarsh", desc: "Greedy Ship's Cook Turned Rogue" },
+            { id: "vigilante-neon", name: "Vigilante Neon", campaign: "Neon Odyssey", desc: "Cyborg Cyber-Infiltrator Rogue" }
+        ],
+        dmCredits: ["World Building & Official Avantris Character Design"]
+    },
+    {
+        id: "mace",
+        name: "Mace Caffrey",
+        role: "Player • Dungeon Master",
+        avatarIcon: "🔥",
+        quote: "I don't care if you're a fae lord or a swamp hag—you step in my way, you're getting the chains.",
+        playstyle: "The unshakeable physical anchor and brawler of the table. Mace plays tough, no-nonsense powerhouses whose stoic exasperation with the party's absurd antics creates legendary comedic friction.",
+        characters: [
+            { id: "gideon-coal", name: "Gideon Coal", campaign: "Once Upon a Witchlight", desc: "Chain-Wielding Fire Genasi Fighter" },
+            { id: "taishen-fireblossom", name: "Taishen Fireblossom", campaign: "Icebound", desc: "Red Dragonborn Fire Sorcerer" },
+            { id: "yorgrim", name: "Yorgrim", campaign: "Edge of Midnight", desc: "Skitterdeep Mine Dwarf Barbarian" }
+        ],
+        dmCredits: ["Shroud Over Saltmarsh (Maritime Nautical Horrors)"]
+    },
+    {
+        id: "nikkie",
+        name: "Nikkie Pacheco",
+        role: "Player • Community & Lore Anchor",
+        avatarIcon: "🐰",
+        quote: "Keep your voices down—whatever is living under these glaciers hasn't eaten in a thousand years.",
+        playstyle: "Nikkie brings warmth, razor-sharp tactical ingenuity, and deep narrative grounding to the chaos. Her characters are keen trackers, shadow-walkers, and clever naturalists who frequently keep the squad from self-destruction.",
+        characters: [
+            { id: "queenie-march", name: "Queenie March", campaign: "Icebound", desc: "Arctic Rabbitfolk Tracker & Ranger" },
+            { id: "victoria-isaacs", name: "Victoria Isaacs", campaign: "Curse of Strahdanya", desc: "Shadowfell Half-Elf Sorcerer" },
+            { id: "iris-sands", name: "Iris of the Sands", campaign: "Beneath Dark Wings", desc: "Tabaxi Sky Cleric & Navigator" },
+            { id: "sylvie", name: "Sylvie", campaign: "Prime", desc: "Gentle Halfling Woodland Druid" }
+        ],
+        dmCredits: ["Campaign Lore Contributor & Player"]
+    },
+    {
+        id: "kelsey",
+        name: "Kelsey Gilder",
+        role: "Player • Improviser",
+        avatarIcon: "🗡️",
+        quote: "My blade answers only to honor—and whichever one of you stops annoying me first.",
+        playstyle: "Fierce, disciplined, and quick-witted. Kelsey shines playing stoic martial champions, canopy-scouting rangers, and wind-dancers whose fierce loyalty is tested by the absurd antics around them.",
+        characters: [
+            { id: "kana-soyokaze", name: "Kana Soyokaze", campaign: "Curse of Strahdanya", desc: "Disciplined Samurai Warrior & Bodyguard" },
+            { id: "farryn-hartsblight", name: "Farryn of the Hartsblight", campaign: "Edge of Midnight", desc: "Corrupted Woodland Satyr Ranger" },
+            { id: "lufti", name: "Lufti", campaign: "Beneath Dark Wings", desc: "Air Genasi Rigging Acrobat Monk" },
+            { id: "kaiyo-pearlfin", name: "Kaiyo Pearlfin", campaign: "Shroud Over Saltmarsh", desc: "Triton Reef Protector Druid" },
+            { id: "anulin", name: "Anulin", campaign: "Prime", desc: "Elven Dimensional Researcher Wizard" },
+            { id: "hazel", name: "Hazel", campaign: "Uprooted", desc: "Canopy Squirrel Archer & Scout" }
+        ],
+        dmCredits: ["Core Campaign Player"]
+    },
+    {
+        id: "andy",
+        name: "Andy Flynn",
+        role: "Dungeon Master • System Architect • Player",
+        avatarIcon: "🎲",
+        quote: "The mist rolls in thicker now. Roll for initiative.",
+        playstyle: "The master architect and atmospheric DM behind many of Avantris' most beloved storylines. Andy crafts unforgettable environmental tension, sinister NPCs, and intricate mechanical puzzles with consummate ease.",
+        characters: [
+            { id: "felix-ackerman", name: "Felix Ackerman", campaign: "Beneath Dark Wings", desc: "Human Scholar of Flying Runes" },
+            { id: "skrimm-stabbaskotch", name: "Skrimm Stabbaskotch", campaign: "Icebound", desc: "Eldritch-Whispering Goblin Warlock" },
+            { id: "vandrys-truestrike", name: "Vandrys Truestrike", campaign: "Prime", desc: "Deadly Elven Archer & Scout" },
+            { id: "rett", name: "Rett", campaign: "Stardust Rhapsody", desc: "Ace Starship Pilot" },
+            { id: "marius-renathyr", name: "Marius Renathyr", campaign: "Edge of Midnight", desc: "Dhampir Night Stalker Blood Hunter" }
+        ],
+        dmCredits: ["Once Upon a Witchlight (Prismeer)", "Edge of Midnight (Druskenvald Folk Horror)", "Icebound (Co-Developer)"]
+    }
+];
+
+const WORLD_LOCATIONS = [
+    {
+        id: "loc-carnivale",
+        name: "Carnivàle Lecroux (Prismeer Feywild)",
+        realm: "feywild",
+        realmLabel: "The Feywild",
+        theme: "feywild",
+        coords: { x: 18, y: 22 },
+        icon: "🎪",
+        danger: "High (Chaotic Magic & Clowns)",
+        campaigns: ["Once Upon a Witchlight"],
+        characters: ["Kremy Lecroux", "Gideon Coal", "Gricko Grimgrin", "Morning Frost", "Chuckles the Clown"],
+        desc: "The traveling fey carnival led by lizardfolk warlock Kremy Lecroux. Filled with whimsical illusions, swindling elixir booths, runaway goblin druids, and planar portals between worlds.",
+        gameBridge: true,
+        gameDetails: "Primary exploration hub in the 3D Game Experience! Home of the Chuckles Boss Arena, BotW climbing cliffs, and Leviathan Axe training ground."
+    },
+    {
+        id: "loc-chuckles-arena",
+        name: "The Jester's Hollow (Chuckles Boss Arena)",
+        realm: "feywild",
+        realmLabel: "The Feywild",
+        theme: "game",
+        coords: { x: 26, y: 32 },
+        icon: "💀",
+        danger: "DEADLY (Level 5 Boss Encounter)",
+        campaigns: ["Once Upon a Witchlight"],
+        characters: ["Chuckles the Clown (Boss)", "Gideon Coal"],
+        desc: "A haunted clearing draped in decayed carnival bunting where Gideon Coal fought and slew Chuckles the Clown. The lingering laughing spirit has returned as a malevolent poltergeist.",
+        gameBridge: true,
+        gameDetails: "The climax of the 3D Unity Game! Features full 3D turn-based D&D combat, Spacebar contact timing sweet-spot, and Minecraft voxel grid overlay."
+    },
+    {
+        id: "loc-bavlorna",
+        name: "Bavlorna's Stilted Cottage (Hither Swamps)",
+        realm: "feywild",
+        realmLabel: "The Feywild",
+        theme: "feywild",
+        coords: { x: 12, y: 36 },
+        icon: "🐸",
+        danger: "Extreme (Hourglass Coven)",
+        campaigns: ["Once Upon a Witchlight"],
+        characters: ["Bavlorna Blightstraw", "Gricko Grimgrin (King of Frogs)"],
+        desc: "The rotting stilted home of the toad-like hag Bavlorna Blightstraw in the sunken swamps of Hither. Where Gricko was once crowned the Monarch of the Frogs.",
+        gameBridge: false
+    },
+    {
+        id: "loc-stonehearth",
+        name: "Stonehearth Forges (Prime Continent)",
+        realm: "continent",
+        realmLabel: "Avantris Prime",
+        theme: "continent",
+        coords: { x: 48, y: 48 },
+        icon: "🔨",
+        danger: "Moderate (Molten Hazards)",
+        campaigns: ["Prime"],
+        characters: ["Rodek Stonehearth", "Vandrys Truestrike"],
+        desc: "The monumental subterranean kingdom and volcanic forge-complex of the dwarven clans, anchoring the central leyline network of Year 0.",
+        gameBridge: false
+    },
+    {
+        id: "loc-prime-citadel",
+        name: "Imperial Leyline Citadel",
+        realm: "continent",
+        realmLabel: "Avantris Prime",
+        theme: "continent",
+        coords: { x: 55, y: 40 },
+        icon: "🏰",
+        danger: "High (Planar Fissures)",
+        campaigns: ["Prime"],
+        characters: ["Anulin", "Sylvie"],
+        desc: "The soaring marble capital where scholars and mages attempt to stabilize the dimensional fractures leaking from ancient 1000 BP wars.",
+        gameBridge: false
+    },
+    {
+        id: "loc-drakkar-wreck",
+        name: "The Wreck of the More Abound (Drakkar)",
+        realm: "drakkar",
+        realmLabel: "Drakkar Glaciers",
+        theme: "drakkar",
+        coords: { x: 72, y: 14 },
+        icon: "❄️",
+        danger: "Fatal Exposure (Subzero Blizzards)",
+        campaigns: ["Icebound"],
+        characters: ["Barnabos the Dreadwake", "Taishen Fireblossom", "Queenie March", "Jornir", "Captain Vermeil"],
+        desc: "The frozen wooden hull of the merchant vessel More Abound, crushed by shifting glacial sheets in the unforgiving wasteland 1000 years before Prime.",
+        gameBridge: false
+    },
+    {
+        id: "loc-frozen-leviathan",
+        name: "The Glacial Vortex & Sealed Leviathan",
+        realm: "drakkar",
+        realmLabel: "Drakkar Glaciers",
+        theme: "drakkar",
+        coords: { x: 84, y: 18 },
+        icon: "🌀",
+        danger: "Cataclysmic (Primordial Beast)",
+        campaigns: ["Icebound"],
+        characters: ["Barnabos the Dreadwake", "Skrimm Stabbaskotch"],
+        desc: "A mile-deep chasm in the ice shelf where an eldritch primordial leviathan was bound in ancient frost runes, establishing the geological magic anchors of the world.",
+        gameBridge: false
+    },
+    {
+        id: "loc-druskenvald-mill",
+        name: "Mill Street Industrial District",
+        realm: "druskenvald",
+        realmLabel: "Druskenvald",
+        theme: "gothic",
+        coords: { x: 22, y: 72 },
+        icon: "⚙️",
+        danger: "High (Werewolves & Straw Killers)",
+        campaigns: ["Edge of Midnight"],
+        characters: ["Lethica Nightborne", "Jericho Sticks", "Briggsy Kratch", "Marius Renathyr"],
+        desc: "Cobblestone alleys beneath choking steam stacks in a land enveloped in eternal night. Site of gruesome murders, straw effigies, and werewolf covens.",
+        gameBridge: false
+    },
+    {
+        id: "loc-stryga-forest",
+        name: "Stryga's Covenant Woods",
+        realm: "druskenvald",
+        realmLabel: "Druskenvald",
+        theme: "gothic",
+        coords: { x: 14, y: 82 },
+        icon: "🕯️",
+        danger: "Terrifying (Folk Horror Curses)",
+        campaigns: ["Edge of Midnight"],
+        characters: ["Lethica Nightborne", "Farryn of the Hartsblight"],
+        desc: "A poisoned woodland where the dark mother entity Stryga made her covenant with the city elders. The corrupted root system eventually thinned the Feywild barriers.",
+        gameBridge: false
+    },
+    {
+        id: "loc-ravenloft",
+        name: "Castle Ravenloft & The Mist Gates",
+        realm: "barovia",
+        realmLabel: "Barovia (Mists)",
+        theme: "gothic",
+        coords: { x: 10, y: 52 },
+        icon: "🦇",
+        danger: "Gothic Dread (Countess Strahdanya)",
+        campaigns: ["Curse of Strahdanya"],
+        characters: ["Countess Strahdanya von Zarovich", "Professor Clayton Azran", "Victoria Isaacs", "Kana Soyokaze"],
+        desc: "The brooding spire perched on a jagged precipice surrounded by choking mists. Home to vampire Countess Strahdanya, who psychologically torments all who enter.",
+        gameBridge: false
+    },
+    {
+        id: "loc-saltmarsh-harbor",
+        name: "Saltmarsh Harbor & Smuggler Cliffs",
+        realm: "ocean",
+        realmLabel: "Oceans & Islands",
+        theme: "nautical",
+        coords: { x: 45, y: 82 },
+        icon: "⚓",
+        danger: "Medium-High (Smuggler Guilds)",
+        campaigns: ["Shroud Over Saltmarsh"],
+        characters: ["Paladin Poros of Malthea", "Monty Crumb", "Kaiyo Pearlfin"],
+        desc: "The coastal haven of salty sea-dogs, secret smuggling caverns beneath sea cliffs, and the homeport of the ship Azure Maiden.",
+        gameBridge: false
+    },
+    {
+        id: "loc-sunken-skyports",
+        name: "The Sunken Skyport Hulks & Coral Reefs",
+        realm: "ocean",
+        realmLabel: "Oceans & Islands",
+        theme: "nautical",
+        coords: { x: 60, y: 86 },
+        icon: "🚢",
+        danger: "Extreme (Sea Devils & Rifts)",
+        campaigns: ["Shroud Over Saltmarsh", "Beneath Dark Wings"],
+        characters: ["Paladin Poros", "Kaiyo Pearlfin"],
+        desc: "The coral-encrusted remains of imperial flying cities that plunged from the clouds 10 years earlier in Beneath Dark Wings, creating underwater eldritch rifts.",
+        gameBridge: false
+    },
+    {
+        id: "loc-aether-reefs",
+        name: "The Aether Reefs & Flying Skyports",
+        realm: "skies",
+        realmLabel: "The Skies",
+        theme: "skies",
+        coords: { x: 44, y: 16 },
+        icon: "☁️",
+        danger: "High (Sky Pirates & Aether Storms)",
+        campaigns: ["Beneath Dark Wings"],
+        characters: ["Toa Kamanui", "Iris of the Sands", "Felix Ackerman", "Lufti"],
+        desc: "Floating crystalline cloud formations navigated by magical airships, where the crew of the Silver Kestrel fought the tyrannical Sky Emperor.",
+        gameBridge: false
+    },
+    {
+        id: "loc-dimwood-burrows",
+        name: "The Dimwood Canopy & Critter Burrows",
+        realm: "dimwood",
+        realmLabel: "The Dimwood",
+        theme: "dimwood",
+        coords: { x: 80, y: 74 },
+        icon: "🌲",
+        danger: "Variable (Cat Armies vs Vagabonds)",
+        campaigns: ["Uprooted"],
+        characters: ["Bitsy", "Grumley", "Hazel"],
+        desc: "An enchanting pocket woodland realm where field mice, badgers, and squirrels battle the iron-fisted cat aristocracy for control of the canopy.",
+        gameBridge: false
+    }
+];
+
+const CAMPAIGN_STORIES = [
+    {
+        id: "once-upon-a-witchlight",
+        title: "Once Upon a Witchlight",
+        era: "15 BP (~15 Years Before Prime)",
+        dm: "Andy Flynn",
+        vibe: "Whimsical Fantasy • Dark Carnival Comedy • Fey Chaos",
+        synopsis: "The flagship campaign that captured the hearts of hundreds of thousands of YouTube viewers. Follows the misfit performers and con artists of the Carnivàle Lecroux as they journey through the whimsical yet perilous Feywild realm of Prismeer. From running bizarre elixir scams to fighting swamp hags, dealing with drunken frog coronations, and having their party muscle accidentally kill a beloved clown whose ghost now refuses to leave.",
+        keyConnection: "Stabilized the planar weave of the Feywild right before the Year 0 Convergence. Chuckles' haunting sets up the 3D Game Boss Encounter!",
+        arcs: [
+            {
+                title: "Arc 1: The Carnivàle Lecroux (Episodes 1-15)",
+                episodes: "Episodes 1 to 15",
+                desc: "Kremy Lecroux and his traveling carnival arrive on the outskirts of the Feywild. While selling counterfeit youth tonics and performing magical spectacles, a tavern brawl results in Gideon Coal fatally striking Chuckles the Clown. The carnival flees through a mirror portal into Prismeer."
+            },
+            {
+                title: "Arc 2: The Sinking Swamps of Hither (Episodes 16-35)",
+                episodes: "Episodes 16 to 35",
+                desc: "The party enters the domain of Bavlorna Blightstraw. In one of the most iconic comedic moments in D&D streaming history, Gricko Grimgrin gets wildly intoxicated and is crowned the official 'King of the Frogs.' Meanwhile, the vengeful spirit of Chuckles begins actively tormenting the party."
+            },
+            {
+                title: "Arc 3: The Palace of Heart's Desire (Episodes 36-70+)",
+                episodes: "Episodes 36 to 70+",
+                desc: "Infiltrating the crystalline Palace of Heart's Desire, the Carnivàle Lecroux confronts the Hourglass Coven, unravelling the temporal curses gripping Prismeer and rescuing the archfey Zybilna."
+            }
+        ],
+        iconicMoments: [
+            "Gricko's Frog King speech and bug-eating frenzy.",
+            "Kremy selling 'alligator miracle cream' to an unsuspecting fey court.",
+            "Morning Frost dramatically critiquing a villain's fashion choice mid-combat.",
+            "Gideon's eternal regret and frustration over Chuckles' lingering ghost."
+        ]
+    },
+    {
+        id: "icebound",
+        title: "Icebound",
+        era: "1000 BP (1000 Years Before Prime)",
+        dm: "Andy Flynn / Mikey Gilder (Co-Developed)",
+        vibe: "Hardcore Arctic Survival • Eldritch Glacial Horror",
+        synopsis: "A brutal, teeth-chattering survival campaign set in the uncharted frozen wastes of northern Drakkar. Following the catastrophic wreck of the merchant vessel More Abound, the shipwrecked survivors battle hypothermia, starvation, mutinous cannibals, and an ancient cosmic horror slumbering in the deepest ice trench.",
+        keyConnection: "Sealing the frozen leviathan anchored the planetary leylines of Avantris, establishing the ancient ruins and magical seals found in subsequent eras.",
+        arcs: [
+            {
+                title: "Arc 1: The Southward Gambit (Episodes 1-12)",
+                episodes: "Episodes 1 to 12",
+                desc: "The More Abound is crushed by drifting icebergs. Barnabos and the survivors establish an emergency camp, salvage frozen rations, and survive horrific blizzards."
+            },
+            {
+                title: "Arc 2: The Frost Wastes & Cannibals (Episodes 13-25)",
+                episodes: "Episodes 13 to 25",
+                desc: "The tragic demise of cabin boy Rowland Stonebridge exposes the gruesome truth that the mutineers have turned to cannibalism. The heroes push south toward ancient frost giants."
+            },
+            {
+                title: "Arc 3: Hollowed Out & Blood on Ice (Episodes 26-45)",
+                episodes: "Episodes 26 to 45",
+                desc: "A fanatical frost cult attempts to awaken the world-eating leviathan frozen deep in the glacial trench. Barnabos rages beneath the ice to seal the leviathan permanently."
+            }
+        ],
+        iconicMoments: [
+            "Fiesta the cat braving the subzero storm atop the rigging.",
+            "Taishen Fireblossom exhausting his spell slots just to keep the party from freezing.",
+            "Barnabos shifting into beast form to rip through frozen mutant ice hounds."
+        ]
+    },
+    {
+        id: "curse-of-strahdanya",
+        title: "Curse of Strahdanya",
+        era: "400 BP (400 Years Before Prime)",
+        dm: "Mikey Gilder",
+        vibe: "Gothic Horror • Psychological Tension • Parody Adaptation",
+        synopsis: "An ingenious, gender-swapped reimaging of classic Ravenloft. Professor Clayton Azran leads an academic research expedition into the mist-shrouded valley of Barovia to study planar gateways. Instead, they become psychological playthings for Countess Strahdanya von Zarovich, who torments their minds with illusory terrors and dark pacts.",
+        keyConnection: "Professor Azran's divination rituals and planar calculations weakened the barriers between the Material Plane, Shadowfell, and Feywild, enabling dimensional drift.",
+        arcs: [
+            {
+                title: "Arc 1: The Doomed Expedition (Episodes 1-10)",
+                episodes: "Episodes 1 to 10",
+                desc: "The Azran Expedition enters the mists and is trapped inside the nightmarish Death House, facing moving walls and shadow phantoms."
+            },
+            {
+                title: "Arc 2: Phantasmagoria & Mind Games (Episodes 11-28)",
+                episodes: "Episodes 11 to 28",
+                desc: "Countess Strahdanya invites the party to Castle Ravenloft for dinner, unraveling their deepest insecurities while Azran maps her planar leyline nodes."
+            },
+            {
+                title: "Arc 3: The Blood Moon Siege (Episodes 29-45)",
+                episodes: "Episodes 29 to 45",
+                desc: "Uniting with the Barovian resistance, Kana Soyokaze and Victoria Isaacs breach the catacombs of Ravenloft for a final showdown."
+            }
+        ],
+        iconicMoments: [
+            "Professor Azran arguing thermodynamics and planar mechanics with the vampire countess.",
+            "Kana's samurai discipline clashing with Barovian madness.",
+            "Victoria's shadow hound saving the party during the Death House collapse."
+        ]
+    },
+    {
+        id: "beneath-dark-wings",
+        title: "Beneath Dark Wings",
+        era: "200 BP (200 Years Before Prime)",
+        dm: "Richie Gilder",
+        vibe: "High-Flying Sky Fantasy • Airship Pirates • Aerial Warfare",
+        synopsis: "Set high above Avantris in the realm of floating island kingdoms and crystalline cloud reefs. The rebel crew of the hijacked airship Silver Kestrel fights imperial blockades, aerial leviathans, and an oppressive Sky Emperor seeking total dominion over the skies.",
+        keyConnection: "The climax of the aerial war caused the massive floating skyports to plunge from the heavens, forming the sunken ruins later explored in Shroud Over Saltmarsh!",
+        arcs: [
+            {
+                title: "Arc 1: Sky Pirates of the Kestrel (Episodes 1-12)",
+                episodes: "Episodes 1 to 12",
+                desc: "Toa Kamanui and Iris hijack the imperial flagship Silver Kestrel, recruiting sky-faring scoundrels and evading the Emperor's hunting fleet."
+            },
+            {
+                title: "Arc 2: The Aether Reef Tempest (Episodes 13-25)",
+                episodes: "Episodes 13 to 25",
+                desc: "Navigating stormy floating reefs populated by deadly sky-krill and lightning elementals while seeking ancient flying runes."
+            },
+            {
+                title: "Arc 3: Fall of the Skyports (Episodes 26-35)",
+                episodes: "Episodes 26 to 35",
+                desc: "The great siege of the Floating Imperial Citadel. The sky engine detonates, sending the floating cities crashing into the oceans below."
+            }
+        ],
+        iconicMoments: [
+            "Toa leaping between two colliding airships with his greataxe raised.",
+            "Lufti balancing on the narrowest rigging in the middle of an aether hurricane.",
+            "Iris navigating through a swarm of bioluminescent cloud predators."
+        ]
+    },
+    {
+        id: "shroud-over-saltmarsh",
+        title: "Shroud Over Saltmarsh",
+        era: "190 BP (190 Years Before Prime)",
+        dm: "Mace Caffrey",
+        vibe: "Maritime D&D • Smuggling Caverns • Deep Sea Cults",
+        synopsis: "Taking place 10 years after Beneath Dark Wings along the rugged coast of Saltmarsh. Smugglers and cultists begin salvaging ancient magical cores from the sunken skyports that crashed into the reef, accidentally tearing open oceanic portals to abyssal depths.",
+        keyConnection: "The oceanic cult activities weakened coastal planar barriers, causing dark magic to seep inland toward the gothic forests of Druskenvald.",
+        arcs: [
+            {
+                title: "Arc 1: The Azure Maiden & Smuggler Caves (Episodes 1-8)",
+                episodes: "Episodes 1 to 8",
+                desc: "Paladin Poros and his crew clean out smuggler rings beneath the coastal bluffs, claiming the ship Azure Maiden."
+            },
+            {
+                title: "Arc 2: Sunken Skyport Reefs (Episodes 9-18)",
+                episodes: "Episodes 9 to 18",
+                desc: "Diving into coral-encrusted skyport wreckage to halt a sea cult from siphoning fallen aether engine cores."
+            },
+            {
+                title: "Arc 3: The Abyssal Armada (Episodes 19-25)",
+                episodes: "Episodes 19 to 25",
+                desc: "Defending Saltmarsh harbor against an armada of sea devils and deep-sea monstrosities, sealing the oceanic vortex."
+            }
+        ],
+        iconicMoments: [
+            "Paladin Poros giving a rousing speech while getting drenched by a tidal wave.",
+            "Monty Crumb attempting to steal gold coins from an underwater mimic.",
+            "Kaiyo Pearlfin summoning a pod of giant killer whales to ram a pirate vessel."
+        ]
+    },
+    {
+        id: "edge-of-midnight",
+        title: "Edge of Midnight",
+        era: "100 BP (100 Years Before Prime)",
+        dm: "Andy Flynn",
+        vibe: "Victorian Folk Horror • Steampunk • Dark Folk Lineages",
+        synopsis: "Set in Druskenvald, a realm trapped under an unnatural eternal eclipse. Steam mills belch black smoke into fog-drenched cobblestone alleys where werewolves prowl, straw scarecrows whisper terrible secrets, and an ancient forest covenant with the mother entity Stryga slowly consumes civilization.",
+        keyConnection: "Featured the origins of The Crooked Moon folk horror lineages. Stryga's corruption thinned the boundary with the Feywild, opening the way for the Witchlight Carnival.",
+        arcs: [
+            {
+                title: "Arc 1: Mill Street Murders (Episodes 1-12)",
+                episodes: "Episodes 1 to 12",
+                desc: "Lethica Nightborne and Briggsy investigate gruesome murders where straw effigies are found stuffed inside steam engines."
+            },
+            {
+                title: "Arc 2: The Werewolf Covenant (Episodes 13-24)",
+                episodes: "Episodes 13 to 24",
+                desc: "Infiltrating high-society werewolf councils controlling the city's political institutions and mining barons."
+            },
+            {
+                title: "Arc 3: The Clockwork Eclipse (Episodes 25-35)",
+                episodes: "Episodes 25 to 35",
+                desc: "Storming the grand clocktower to prevent eternal night from spreading permanently across the entire continent."
+            }
+        ],
+        iconicMoments: [
+            "Jericho Sticks whispering an enemy's childhood fear to induce a magical panic attack.",
+            "Briggsy Kratch's limbs literally falling off mid-fight and being stitched back together.",
+            "Lethica communing with Stryga in a field of weeping wicker dolls."
+        ]
+    },
+    {
+        id: "prime",
+        title: "Prime (Year 0)",
+        era: "Year 0 (The Present Day Convergence)",
+        dm: "Mikey Gilder",
+        vibe: "High Medieval Fantasy • Continental Wars • Planar Convergence",
+        synopsis: "The core anchor of the entire Avantris universe. Set in the present day when ancient geological seals from 1000 BP, planar rifts from Barovia, and sunken magical fallout all converge into global dimensional fractures. A party of legends must unite the kingdoms before reality tears apart.",
+        keyConnection: "The climax of Prime establishes the cosmic and cybernetic eras of Stardust Rhapsody and Neon Odyssey.",
+        arcs: [
+            {
+                title: "Arc 1: The Stonehearth Saga (Episodes 1-30)",
+                episodes: "Episodes 1 to 30",
+                desc: "Rodek Stonehearth uncovers dragon cult infiltrators inside the ancestral forge kingdoms."
+            },
+            {
+                title: "Arc 2: The Planar Fracture (Episodes 31-65)",
+                episodes: "Episodes 31 to 65",
+                desc: "Worldwide leyline fissures manifest, bringing ghostly remnants of historical campaigns into the modern realm."
+            },
+            {
+                title: "Arc 3: The Grand Seal (Episodes 66-91)",
+                episodes: "Episodes 66 to 91",
+                desc: "The continental alliance seals the central leyline matrix, securing the mortal world while arcane energy radiates into the cosmos."
+            }
+        ],
+        iconicMoments: [
+            "Rodek forging a celestial blade using the heat of a dormant dragon's heart.",
+            "The ghost ship Azure Maiden emerging from a mountain fog bank.",
+            "Sylvie calming an enraged earth titan with a single wild song."
+        ]
+    },
+    {
+        id: "uprooted",
+        title: "Uprooted: Dimwits of the Dimwood",
+        era: "Spin-Off Dimension (The Dimwood)",
+        dm: "Mikey Gilder",
+        vibe: "Woodland Adventure • Root-Inspired Faction Wars • Critter Shenanigans",
+        synopsis: "A delightfully chaotic spin-off inspired by the board game Root. Follows tiny woodland vagabonds—a needle-wielding field mouse rogue, a frying-pan wielding badger barbarian, and an acrobatic squirrel ranger—as they navigate animal politics, prison breaks, and predatory feline aristocrats.",
+        keyConnection: "Accessible through deep swamp fairy rings and druidic ley roots in Prismeer and Prime.",
+        arcs: [
+            {
+                title: "Arc 1: Cat & Mouse (Episodes 1-7)",
+                episodes: "Episodes 1 to 7",
+                desc: "Bitsy infiltrates a fortified feline garrison to steal tactical battle maps while Grumley brews stew in a stolen helmet."
+            },
+            {
+                title: "Arc 2: The Jailhouse Rooster (Episodes 8-14)",
+                episodes: "Episodes 8 to 14",
+                desc: "An elaborate, hilarious prison heist to liberate a spy rooster before he is turned into soup."
+            }
+        ],
+        iconicMoments: [
+            "Bitsy using a literal sewing needle to parry a full-sized feral cat's claw.",
+            "Grumley bludgeoning a squad of guards with a cast-iron frying pan.",
+            "Crossing white-water rapids on a raft constructed entirely out of toothpicks and bark."
+        ]
+    },
+    {
+        id: "stardust-rhapsody",
+        title: "Stardust Rhapsody & Neon Odyssey",
+        era: "Cosmic & Cybernetic Future",
+        dm: "Richie Gilder / Mikey Gilder",
+        vibe: "Space Opera • Cyberpunk Fantasy • Lasers & Jesters",
+        synopsis: "The far-future evolution of the Avantris timeline. Centuries after the Year 0 seals, arcane radiation catalyzed interstellar travel. The crew of the starship Rhapsody takes on galactic bounty hunting contracts, only to encounter corporate Bloodfleet warships and a rogue cloned jester bearing the digitized mind of Chuckles the Clown.",
+        keyConnection: "The cosmic culmination of Avantris magic, showing how even across galaxies, Chuckles' chaos endures.",
+        arcs: [
+            {
+                title: "Arc 1: Stardust Overture (Episodes 1-20)",
+                episodes: "Episodes 1 to 20",
+                desc: "Captain Pyke and pilot Rett take high-paying bounties across neon orbital stations, inadvertently freeing a digitized space clown."
+            },
+            {
+                title: "Arc 2: The Bloodfleet War (Episodes 21-50)",
+                episodes: "Episodes 21 to 50",
+                desc: "Vigilante Neon and the galactic resistance take down corporate dreadnoughts in deep space."
+            }
+        ],
+        iconicMoments: [
+            "Chuckles the Clown hacking every screen on an orbital station simultaneously.",
+            "Pyke trading plasma fire inside a zero-gravity cantina.",
+            "Rett pulling a barrel roll through the exhaust manifold of an imperial cruiser."
+        ]
+    }
+];
+
+let activeMapRealm = "all";
+let activeSelectedPinId = "loc-carnivale";
+let activeStoryCampaignId = "once-upon-a-witchlight";
+
+function initInformationHub() {
+    renderWorldMap("all");
+    selectMapPin("loc-carnivale");
+    renderStoryHub();
+    renderCastHub();
+}
+
+function renderWorldMap(realmFilter = activeMapRealm) {
+    activeMapRealm = realmFilter;
+    const layer = document.getElementById("map-pins-layer");
+    if (!layer) return;
+    layer.innerHTML = "";
+
+    const filtered = (activeMapRealm === "all")
+        ? WORLD_LOCATIONS 
+        : WORLD_LOCATIONS.filter(l => l.realm === activeMapRealm);
+
+    filtered.forEach(loc => {
+        const pin = document.createElement("div");
+        pin.className = `map-pin pin-theme-${loc.theme} ${loc.id === activeSelectedPinId ? "active-pin" : ""}`;
+        pin.style.left = `${loc.coords.x}%`;
+        pin.style.top = `${loc.coords.y}%`;
+        pin.id = `pin-${loc.id}`;
+        pin.title = loc.name;
+
+        pin.innerHTML = `
+            <div class="pin-icon">
+                <div class="pin-pulse"></div>
+                <span>${loc.icon}</span>
+            </div>
+            <div class="pin-title">${loc.name.split(" (")[0]}</div>
+        `;
+
+        pin.onclick = (e) => {
+            e.stopPropagation();
+            selectMapPin(loc.id);
+        };
+
+        layer.appendChild(pin);
+    });
+}
+
+function filterMapByRealm(realm) {
+    document.querySelectorAll("#map-realm-filters .pill-btn").forEach(btn => {
+        btn.classList.toggle("active", btn.getAttribute("onclick").includes(`'${realm}'`));
+    });
+    renderWorldMap(realm);
+}
+
+function selectMapPin(locId) {
+    activeSelectedPinId = locId;
+    const loc = WORLD_LOCATIONS.find(l => l.id === locId) || WORLD_LOCATIONS[0];
+    
+    // Update active visual class on pins
+    document.querySelectorAll(".map-pin").forEach(p => p.classList.remove("active-pin"));
+    const activeEl = document.getElementById(`pin-${loc.id}`);
+    if (activeEl) activeEl.classList.add("active-pin");
+
+    // Populate inspector
+    const titleEl = document.getElementById("map-insp-title");
+    const realmEl = document.getElementById("map-insp-realm");
+    const dangerEl = document.getElementById("map-insp-danger");
+    const descEl = document.getElementById("map-insp-desc");
+    const campEl = document.getElementById("map-insp-campaigns");
+    const charEl = document.getElementById("map-insp-characters");
+    const gameBox = document.getElementById("map-insp-game-box");
+    const gameText = document.getElementById("map-insp-game-text");
+
+    if (titleEl) titleEl.innerText = loc.name;
+    if (realmEl) realmEl.innerText = `Realm: ${loc.realmLabel}`;
+    if (dangerEl) dangerEl.innerText = `⚠️ Danger: ${loc.danger}`;
+    if (descEl) descEl.innerText = loc.desc;
+
+    if (campEl) {
+        campEl.innerHTML = loc.campaigns.map(c => `<span class="meta-tag" onclick="jumpToCampaignStoryByName('${c}')" style="cursor:pointer;" title="Explore Campaign Story">${c}</span>`).join(" ");
+    }
+
+    if (charEl) {
+        charEl.innerHTML = loc.characters.map(ch => {
+            const clean = ch.replace(" (Boss)", "").replace(" (King of Frogs)", "");
+            return `<span class="char-chip" onclick="searchCodexFor('${clean}')" title="Inspect character in Codex">${ch}</span>`;
+        }).join(" ");
+    }
+
+    if (gameBox && gameText) {
+        if (loc.gameBridge) {
+            gameBox.style.display = "block";
+            gameText.innerText = loc.gameDetails || "Playable in the 3D Game Experience!";
+        } else {
+            gameBox.style.display = "none";
+        }
+    }
+}
+
+function renderStoryHub() {
+    const tabsContainer = document.getElementById("campaign-story-tabs");
+    if (!tabsContainer) return;
+    tabsContainer.innerHTML = "";
+
+    CAMPAIGN_STORIES.forEach(c => {
+        const btn = document.createElement("button");
+        btn.className = `story-camp-tab-btn ${c.id === activeStoryCampaignId ? "active" : ""}`;
+        btn.id = `story-tab-${c.id}`;
+        btn.innerHTML = `<strong>${c.title}</strong><br><small style="opacity:0.7;">${c.era}</small>`;
+        btn.onclick = () => renderCampaignStory(c.id);
+        tabsContainer.appendChild(btn);
+    });
+
+    renderCampaignStory(activeStoryCampaignId);
+}
+
+function renderCampaignStory(campaignId) {
+    activeStoryCampaignId = campaignId;
+    const campaign = CAMPAIGN_STORIES.find(c => c.id === campaignId) || CAMPAIGN_STORIES[0];
+
+    document.querySelectorAll(".story-camp-tab-btn").forEach(btn => {
+        btn.classList.toggle("active", btn.id === `story-tab-${campaign.id}`);
+    });
+
+    const detailContainer = document.getElementById("campaign-story-detail");
+    if (!detailContainer) return;
+
+    detailContainer.innerHTML = `
+        <div class="story-detail-header">
+            <h3>${campaign.title}</h3>
+            <div class="story-badges-row">
+                <span class="story-badge" style="color:var(--color-gold); font-weight:bold;">⏳ ${campaign.era}</span>
+                <span class="story-badge" style="color:var(--color-purple);">🎲 DM: ${campaign.dm}</span>
+                <span class="story-badge" style="color:var(--color-green);">✨ ${campaign.vibe}</span>
+            </div>
+            <p style="color:var(--color-text); line-height:1.6; margin-bottom:1rem;">${campaign.synopsis}</p>
+            <div style="background:rgba(251, 191, 36, 0.08); border-left:3px solid var(--color-gold); padding:0.8rem; border-radius:4px; font-size:0.85rem; color:#fef08a;">
+                <strong>Planar & Timeline Connection:</strong> ${campaign.keyConnection}
+            </div>
+        </div>
+
+        <h4 style="font-family:var(--font-header); color:var(--color-gold); margin-top:1.5rem; text-transform:uppercase; font-size:0.95rem;">Major Narrative Arcs & YouTube Episodes</h4>
+        <div class="story-arc-list">
+            ${campaign.arcs.map(arc => `
+                <div class="story-arc-item">
+                    <h4>${arc.title}</h4>
+                    <div class="story-arc-episodes">📺 ${arc.episodes}</div>
+                    <p>${arc.desc}</p>
+                </div>
+            `).join("")}
+        </div>
+
+        <h4 style="font-family:var(--font-header); color:var(--color-gold); margin-top:1.5rem; text-transform:uppercase; font-size:0.95rem;">Iconic YouTube Channel Moments</h4>
+        <ul style="list-style:disc; padding-left:1.5rem; color:var(--color-text-muted); font-size:0.85rem; line-height:1.6; margin-top:0.5rem;">
+            ${campaign.iconicMoments.map(m => `<li>${m}</li>`).join("")}
+        </ul>
+    `;
+}
+
+function jumpToCampaignStory(campaignId) {
+    switchTab("storyhub");
+    renderCampaignStory(campaignId);
+    const tabs = document.getElementById("campaign-story-tabs");
+    if (tabs) tabs.scrollIntoView({ behavior: "smooth" });
+}
+
+function jumpToCampaignStoryByName(campaignName) {
+    const found = CAMPAIGN_STORIES.find(c => c.title.toLowerCase().includes(campaignName.toLowerCase()));
+    if (found) {
+        jumpToCampaignStory(found.id);
+    } else {
+        switchTab("storyhub");
+    }
+}
+
+function renderCastHub() {
+    const container = document.getElementById("cast-grid-container");
+    if (!container) return;
+    container.innerHTML = "";
+
+    CAST_MEMBERS.forEach(cast => {
+        const card = document.createElement("div");
+        card.className = "cast-card";
+
+        const chipsHtml = cast.characters.map(ch => `
+            <span class="char-chip" onclick="searchCodexFor('${ch.name}')" title="Inspect ${ch.name} in Codex">${ch.name}</span>
+        `).join(" ");
+
+        const dmCreditsHtml = cast.dmCredits && cast.dmCredits.length > 0 
+            ? `<div style="margin-top:0.6rem; font-size:0.75rem; color:#a78bfa;"><strong>Campaigns as DM / Creator:</strong> ${cast.dmCredits.join(", ")}</div>` 
+            : "";
+
+        card.innerHTML = `
+            <div class="cast-header">
+                <div class="cast-avatar-badge">${cast.avatarIcon}</div>
+                <div class="cast-identity">
+                    <h3>${cast.name}</h3>
+                    <span class="cast-role-tag">${cast.role}</span>
+                </div>
+            </div>
+            <div class="cast-quote">"${cast.quote}"</div>
+            <p class="cast-playstyle">${cast.playstyle}</p>
+            ${dmCreditsHtml}
+            <div class="cast-characters-box" style="margin-top:1rem;">
+                <h4>Iconic Characters Across Campaigns</h4>
+                <div class="char-chips-list">
+                    ${chipsHtml}
+                </div>
+            </div>
+        `;
+
+        container.appendChild(card);
+    });
+}
+
+function searchCodexFor(name) {
+    switchTab("codex");
+    switchCodexCategory("characters");
+    selectCampaign("all");
+    const searchInput = document.getElementById("codex-search");
+    if (searchInput) {
+        searchInput.value = name;
+        filterCodex();
+    }
+    // Select first matching character if exists
+    const match = db.characters.find(c => c.name.toLowerCase().includes(name.toLowerCase()));
+    if (match) {
+        selectEntity(match.id);
     }
 }
 

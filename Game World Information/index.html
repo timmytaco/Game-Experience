@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Explore the D&D homebrew world of Legends of Avantris. Browse campaigns, characters, locations, edit the lore database, and play interactive text-based RPG quests with D20 dice checks.">
-    <title>Legends of Avantris: World Explorer & RPG</title>
+    <meta name="description" content="Explore the D&D homebrew world of Legends of Avantris. Complete Information Hub for the 3D game, interactive world map, YouTube campaign storylines, cast and player profiles, lore archives, and adventure RPG.">
+    <title>Legends of Avantris: World Explorer & Information Hub</title>
     <!-- Google Fonts for rich fantasy feel -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -15,13 +15,24 @@
     <header class="app-header">
         <div class="header-logo">
             <h1 id="app-title">Legends of Avantris</h1>
-            <span class="subtitle">World Explorer & RPG</span>
+            <span class="subtitle">Information Hub & 3D Game Explorer</span>
         </div>
         <nav class="app-nav">
-            <button class="nav-tab active" id="tab-codex" onclick="switchTab('codex')">Lore Codex</button>
-            <button class="nav-tab" id="tab-timeline" onclick="switchTab('timeline')">Chronicles & Timeline</button>
-            <button class="nav-tab" id="tab-adventure" onclick="switchTab('adventure')">Adventure Mode</button>
-            <button class="nav-tab" id="tab-editor" onclick="switchTab('editor')">World Builder</button>
+            <div class="nav-group">
+                <span class="nav-group-label">World & Lore</span>
+                <button class="nav-tab active" id="tab-worldmap" onclick="switchTab('worldmap')">🗺️ World Map</button>
+                <button class="nav-tab" id="tab-storyhub" onclick="switchTab('storyhub')">📜 Campaign Stories</button>
+                <button class="nav-tab" id="tab-cast" onclick="switchTab('cast')">🎭 Players & Cast</button>
+                <button class="nav-tab" id="tab-codex" onclick="switchTab('codex')">📖 Lore Codex</button>
+                <button class="nav-tab" id="tab-timeline" onclick="switchTab('timeline')">⏳ Timeline</button>
+            </div>
+            <div class="nav-separator"></div>
+            <div class="nav-group">
+                <span class="nav-group-label">3D Game & RPG</span>
+                <button class="nav-tab" id="tab-gameinfo" onclick="switchTab('gameinfo')">⚔️ Game Hub</button>
+                <button class="nav-tab" id="tab-adventure" onclick="switchTab('adventure')">🎲 Adventure RPG</button>
+                <button class="nav-tab" id="tab-editor" onclick="switchTab('editor')">🛠️ World Builder</button>
+            </div>
         </nav>
     </header>
 
@@ -35,8 +46,408 @@
             </div>
         </div>
 
+        <!-- ========================================== -->
+        <!-- SECTION: INTERACTIVE WORLD MAP -->
+        <!-- ========================================== -->
+        <section id="section-worldmap" class="tab-panel active">
+            <div class="section-hero-card">
+                <div class="hero-content">
+                    <h2>🗺️ Multiverse of Avantris: Interactive World Map</h2>
+                    <p>Explore the legendary realms, continents, oceans, and dimensions featured across the <strong>Legends of Avantris</strong> YouTube campaigns and the 3D Unity game. Click on any location pin to inspect regional lore, connected storylines, resident characters, and game zones.</p>
+                </div>
+                <div class="map-controls-bar">
+                    <div class="filter-group">
+                        <label>Filter Realm:</label>
+                        <div class="pill-buttons" id="map-realm-filters">
+                            <button class="pill-btn active" onclick="filterMapByRealm('all')">All Realms</button>
+                            <button class="pill-btn" onclick="filterMapByRealm('feywild')">🎪 The Feywild</button>
+                            <button class="pill-btn" onclick="filterMapByRealm('continent')">🏰 Continents</button>
+                            <button class="pill-btn" onclick="filterMapByRealm('drakkar')">❄️ Drakkar (Icebound)</button>
+                            <button class="pill-btn" onclick="filterMapByRealm('druskenvald')">🕯️ Druskenvald</button>
+                            <button class="pill-btn" onclick="filterMapByRealm('barovia')">🦇 Barovia (Mists)</button>
+                            <button class="pill-btn" onclick="filterMapByRealm('ocean')">⚓ Oceans & Islands</button>
+                            <button class="pill-btn" onclick="filterMapByRealm('skies')">☁️ Aether Skies</button>
+                            <button class="pill-btn" onclick="filterMapByRealm('dimwood')">🌲 Dimwood</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="worldmap-layout">
+                <!-- Interactive Map Stage -->
+                <div class="map-stage-container">
+                    <div class="map-stage" id="map-stage">
+                        <!-- SVG background decorations: grid, compass, continents -->
+                        <div class="map-terrain-overlay">
+                            <div class="map-region-label label-feywild">🎪 The Feywild (Prismeer)</div>
+                            <div class="map-region-label label-prime">🏰 Avantris Prime</div>
+                            <div class="map-region-label label-drakkar">❄️ Drakkar Glaciers</div>
+                            <div class="map-region-label label-druskenvald">🕯️ Druskenvald</div>
+                            <div class="map-region-label label-barovia">🦇 Barovia (Mists)</div>
+                            <div class="map-region-label label-saltmarsh">⚓ Saltmarsh & Reefs</div>
+                            <div class="map-region-label label-aether">☁️ Aether Skies</div>
+                            <div class="map-region-label label-dimwood">🌲 Dimwood Realm</div>
+                            <div class="compass-rose">🧭</div>
+                        </div>
+
+                        <!-- Pins dynamically rendered by JS -->
+                        <div class="map-pins-layer" id="map-pins-layer">
+                            <!-- Populated dynamically by JS -->
+                        </div>
+                    </div>
+                    <div class="map-legend">
+                        <span><span class="legend-dot dot-feywild"></span> Feywild / Whimsical</span>
+                        <span><span class="legend-dot dot-prime"></span> High Fantasy / Prime</span>
+                        <span><span class="legend-dot dot-drakkar"></span> Glacial Arctic / Survival</span>
+                        <span><span class="legend-dot dot-gothic"></span> Gothic / Folk Horror</span>
+                        <span><span class="legend-dot dot-nautical"></span> Oceans / Sunken Ports</span>
+                        <span><span class="legend-dot dot-game"></span> 🎮 3D Game Battle Arena</span>
+                    </div>
+                </div>
+
+                <!-- Location Inspector Drawer -->
+                <aside class="map-inspector-panel" id="map-inspector">
+                    <div class="inspector-card">
+                        <div class="inspector-header" id="map-insp-header">
+                            <span class="badge badge-gold" id="map-insp-realm">Realm: The Feywild</span>
+                            <h3 id="map-insp-title">Carnivàle Lecroux</h3>
+                            <span class="danger-rating" id="map-insp-danger">⚠️ Danger: Highly Chaotic</span>
+                        </div>
+                        <div class="inspector-body">
+                            <p class="loc-description" id="map-insp-desc">Select a pin on the map to view historical lore, connected YouTube campaigns, resident characters, and game zones.</p>
+                            
+                            <div class="loc-meta-box">
+                                <h4>Connected YouTube Campaigns</h4>
+                                <div id="map-insp-campaigns" class="tag-cloud">
+                                    <span class="meta-tag">Once Upon a Witchlight</span>
+                                </div>
+                            </div>
+
+                            <div class="loc-meta-box">
+                                <h4>Resident Characters & Bosses</h4>
+                                <div id="map-insp-characters" class="character-link-list">
+                                    <!-- Populated dynamically -->
+                                </div>
+                            </div>
+
+                            <div class="loc-meta-box" id="map-insp-game-box">
+                                <h4>🎮 3D Unity Game Status</h4>
+                                <p id="map-insp-game-text" class="game-bridge-text">Active battle arena in the 3D Game Experience! Includes full 3D boss fight with Chuckles the Clown, physical weapon timing, and Minecraft voxel grid overlay.</p>
+                                <button class="btn btn-primary btn-small" onclick="switchTab('gameinfo')">View 3D Game Controls & Boss Intel</button>
+                            </div>
+                        </div>
+                    </div>
+                </aside>
+            </div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- SECTION: CAMPAIGN STORYLINES & YOUTUBE HUB -->
+        <!-- ========================================== -->
+        <section id="section-storyhub" class="tab-panel">
+            <div class="section-hero-card">
+                <div class="hero-content">
+                    <h2>📜 Overarching Campaign Storylines & Lore Chronology</h2>
+                    <p>The homebrew sagas of <strong>Legends of Avantris</strong> span more than a thousand years of history across YouTube live-streams and podcast arcs. Discover how the ancient glacial anchors of <em>Icebound</em>, gothic planar fractures of <em>Strahdanya</em>, fallen skyports of <em>Beneath Dark Wings</em>, and the chaotic shenanigans of <em>Once Upon a Witchlight</em> all interconnect into a single master universe.</p>
+                </div>
+            </div>
+
+            <!-- Chronological Flow Visualizer -->
+            <div class="story-chronology-section">
+                <h3>The Grand Planar Chain (Chronological Sequence)</h3>
+                <p class="chronology-intro">Every mainline campaign directly influences the geopolitical and planar state of the next. Click any node to jump to its deep-dive breakdown below.</p>
+                <div class="chronology-flow-grid">
+                    <div class="flow-card" onclick="jumpToCampaignStory('icebound')">
+                        <span class="flow-era">1000 BP</span>
+                        <h4>Icebound</h4>
+                        <p class="flow-desc">Glacial seals anchor the tectonic leylines of Avantris.</p>
+                        <div class="flow-arrow">→</div>
+                    </div>
+                    <div class="flow-card" onclick="jumpToCampaignStory('curse-of-strahdanya')">
+                        <span class="flow-era">400 BP</span>
+                        <h4>Curse of Strahdanya</h4>
+                        <p class="flow-desc">Planar divination experiments thin the dimensional boundaries.</p>
+                        <div class="flow-arrow">→</div>
+                    </div>
+                    <div class="flow-card" onclick="jumpToCampaignStory('beneath-dark-wings')">
+                        <span class="flow-era">200 BP</span>
+                        <h4>Beneath Dark Wings</h4>
+                        <p class="flow-desc">Imperial skyports crash from the clouds into the oceans.</p>
+                        <div class="flow-arrow">→</div>
+                    </div>
+                    <div class="flow-card" onclick="jumpToCampaignStory('shroud-over-saltmarsh')">
+                        <span class="flow-era">190 BP</span>
+                        <h4>Shroud Over Saltmarsh</h4>
+                        <p class="flow-desc">Cults explore sunken skyport hulks, weakening oceanic rifts.</p>
+                        <div class="flow-arrow">→</div>
+                    </div>
+                    <div class="flow-card" onclick="jumpToCampaignStory('edge-of-midnight')">
+                        <span class="flow-era">100 BP</span>
+                        <h4>Edge of Midnight</h4>
+                        <p class="flow-desc">Stryga's gothic corruption leaks into continental root systems.</p>
+                        <div class="flow-arrow">→</div>
+                    </div>
+                    <div class="flow-card highlight-card" onclick="jumpToCampaignStory('once-upon-a-witchlight')">
+                        <span class="flow-era">15 BP</span>
+                        <h4>Once Upon a Witchlight</h4>
+                        <p class="flow-desc">Carnivàle Lecroux restores Prismeer; Chuckles is slain & haunts party.</p>
+                        <div class="flow-arrow">→</div>
+                    </div>
+                    <div class="flow-card" onclick="jumpToCampaignStory('prime')">
+                        <span class="flow-era">Year 0 (Prime)</span>
+                        <h4>Prime</h4>
+                        <p class="flow-desc">Continental convergence; ancient portals awaken across kingdoms.</p>
+                        <div class="flow-arrow">→</div>
+                    </div>
+                    <div class="flow-card" onclick="jumpToCampaignStory('stardust-rhapsody')">
+                        <span class="flow-era">Cosmic Future</span>
+                        <h4>Stardust & Neon</h4>
+                        <p class="flow-desc">Planar fallout fuels space travel, cyber-magic, and jester clones.</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Campaign Deep-Dive Explorer -->
+            <div class="campaign-story-browser">
+                <div class="campaign-story-tabs" id="campaign-story-tabs">
+                    <!-- Populated dynamically by JS -->
+                </div>
+                <div class="campaign-story-detail" id="campaign-story-detail">
+                    <!-- Populated dynamically by JS -->
+                </div>
+            </div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- SECTION: PLAYERS & CAST DIRECTORY -->
+        <!-- ========================================== -->
+        <section id="section-cast" class="tab-panel">
+            <div class="section-hero-card">
+                <div class="hero-content">
+                    <h2>🎭 Meet the Cast of Legends of Avantris</h2>
+                    <p>Behind every legendary fumble, wild magic surge, and unforgettable goblin voice is the brilliant cast of creators, writers, and improvisers. Explore each player's playstyle, iconic catchphrases, and the full portfolio of characters they bring to life across YouTube campaigns.</p>
+                </div>
+            </div>
+
+            <div class="cast-grid-container" id="cast-grid-container">
+                <!-- Populated dynamically by JS -->
+            </div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- SECTION: 3D GAME INFORMATION HUB -->
+        <!-- ========================================== -->
+        <section id="section-gameinfo" class="tab-panel">
+            <div class="section-hero-card">
+                <div class="hero-content">
+                    <h2>⚔️ 3D Game Information Hub: Action RPG & Tactical D&D</h2>
+                    <p>The companion 3D Unity experience blends third-person action exploration (Zelda climbing, Leviathan axe physics) with deep turn-based 5e grid combat. This hub documents all controls, mechanics, physical strike contact timing, and voxel grid toggles.</p>
+                </div>
+                <div class="game-quick-actions">
+                    <button class="btn btn-gold" onclick="switchTab('adventure')">Launch Web Adventure Mode</button>
+                    <button class="btn btn-secondary" onclick="switchTab('worldmap')">View Game Arena on World Map</button>
+                </div>
+            </div>
+
+            <!-- Key Features Grid -->
+            <div class="game-features-grid">
+                <div class="feature-card">
+                    <div class="feature-icon">🧗</div>
+                    <h3>BOTW Wall Climbing</h3>
+                    <p>Scale vertical cliffs and stone slabs freely. Hold <strong>[Space]</strong> on contact to latch on; navigate with <strong>[WASD]</strong> while managing your real-time stamina meter.</p>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">🪓</div>
+                    <h3>Leviathan Axe Throw & Recall</h3>
+                    <p>Channel Kratos with physical axe combat. <strong>Left-Click</strong> throws the spinning axe with physics impulse; <strong>Right-Click</strong> recalls it smoothly along a curved quadratic Bézier arc.</p>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">⚔️</div>
+                    <h3>3D Turn-Based Grid Combat</h3>
+                    <p>Engage bosses on a 5-foot tactical voxel grid. Features D&D 5e action economy: <strong>Action</strong>, <strong>Bonus Action</strong>, <strong>Reaction</strong>, and base <strong>30ft Movement Pool</strong>.</p>
+                </div>
+                <div class="feature-card highlight-card">
+                    <div class="feature-icon">⏱️</div>
+                    <h3>Active Strike Timing Window</h3>
+                    <p>Melee strikes feature dynamic 3D weapon windup animations. Press <strong>[Spacebar]</strong> in the active contact sweet-spot to break through enemy Armor Class (AC) and land Critical Hits!</p>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">🌐</div>
+                    <h3>Minecraft-Style Voxel Grid [G]</h3>
+                    <p>Toggle the world grid overlay anytime with <strong>[G]</strong>. Cycles between: <strong>All Voxels</strong> (Minecraft style) &rarr; <strong>Interaction Only</strong> &rarr; <strong>Hidden Grid</strong>.</p>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">🤡</div>
+                    <h3>Chuckles Boss Encounter</h3>
+                    <p>Face Chuckles the Clown in the Prismeer Feywild Arena! Features custom D&D boss stats (AC 13, 35 HP), psychological taunts, and laughing wild magic spells.</p>
+                </div>
+            </div>
+
+            <!-- Controls Reference Table -->
+            <div class="controls-reference-section">
+                <h3>🎮 Complete Controls Cheat Sheet</h3>
+                <div class="controls-table-container">
+                    <table class="controls-table">
+                        <thead>
+                            <tr>
+                                <th>Category</th>
+                                <th>Key / Input</th>
+                                <th>Action</th>
+                                <th>Description</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td>Exploration</td>
+                                <td><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></td>
+                                <td>Move Character</td>
+                                <td>Smooth third-person character movement relative to camera.</td>
+                            </tr>
+                            <tr>
+                                <td>Exploration</td>
+                                <td><kbd>Left Shift</kbd> (Hold)</td>
+                                <td>Sprint</td>
+                                <td>Increases movement speed from 3 m/s to 6 m/s.</td>
+                            </tr>
+                            <tr>
+                                <td>Exploration</td>
+                                <td><kbd>Space</kbd></td>
+                                <td>Jump</td>
+                                <td>Vertical jump while grounded (1.5m height).</td>
+                            </tr>
+                            <tr>
+                                <td>Exploration</td>
+                                <td><kbd>Mouse Look</kbd></td>
+                                <td>Orbit Camera</td>
+                                <td>Full 360-degree orbital pitch and yaw camera control.</td>
+                            </tr>
+                            <tr>
+                                <td>Exploration</td>
+                                <td><kbd>M</kbd></td>
+                                <td>World Map</td>
+                                <td>Opens the full-screen fast travel and location map menu.</td>
+                            </tr>
+                            <tr>
+                                <td>Climbing</td>
+                                <td><kbd>Space</kbd> (Hold on wall)</td>
+                                <td>Climb Surface</td>
+                                <td>Locks onto vertical cliffs; traversal drains stamina (12 pts/sec).</td>
+                            </tr>
+                            <tr>
+                                <td>Leviathan Axe</td>
+                                <td><kbd>Left Click</kbd> (LMB)</td>
+                                <td>Throw Axe</td>
+                                <td>Launches the spinning axe with physics impulse. Embeds in targets.</td>
+                            </tr>
+                            <tr>
+                                <td>Leviathan Axe</td>
+                                <td><kbd>Right Click</kbd> (RMB)</td>
+                                <td>Recall Axe</td>
+                                <td>Pulls the embedded axe back into hand on a curved quadratic Bézier arc.</td>
+                            </tr>
+                            <tr>
+                                <td>Combat Encounter</td>
+                                <td><kbd>E</kbd></td>
+                                <td>Engage Battle</td>
+                                <td>Triggers 3D Turn-Based Grid Combat when within 5 meters of a boss.</td>
+                            </tr>
+                            <tr>
+                                <td>Tactical Combat</td>
+                                <td><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></td>
+                                <td>Grid Step</td>
+                                <td>Steps tile-by-tile across the 5ft voxel combat grid (1 tile costs 1 movement).</td>
+                            </tr>
+                            <tr>
+                                <td>Tactical Combat</td>
+                                <td><kbd>G</kbd></td>
+                                <td>Cycle World Grid</td>
+                                <td>Cycles voxel rendering: All Voxels (Minecraft style) &rarr; Active Only &rarr; Hidden.</td>
+                            </tr>
+                            <tr>
+                                <td>Tactical Combat</td>
+                                <td><kbd>1</kbd> to <kbd>7</kbd></td>
+                                <td>Action Hotkeys</td>
+                                <td>[1] Strike, [2] Spell, [3] Buff, [4] Taunt, [5] Dash, [6] Dodge, [7] Disengage.</td>
+                            </tr>
+                            <tr>
+                                <td>Tactical Combat</td>
+                                <td><kbd>Spacebar</kbd></td>
+                                <td>Contact Sweet-Spot</td>
+                                <td>Press during strike weapon contact window to hit AC and land Critical Hits!</td>
+                            </tr>
+                            <tr>
+                                <td>Tactical Combat</td>
+                                <td><kbd>Tab</kbd> / <kbd>[</kbd> <kbd>]</kbd></td>
+                                <td>Cycle HUD Buttons</td>
+                                <td>Navigates combat action buttons with bright yellow tactical highlight.</td>
+                            </tr>
+                            <tr>
+                                <td>Tactical Combat</td>
+                                <td><kbd>Enter</kbd> / <kbd>Return</kbd></td>
+                                <td>Confirm Action</td>
+                                <td>Executes currently highlighted action from the preparation briefing.</td>
+                            </tr>
+                            <tr>
+                                <td>Tactical Combat</td>
+                                <td><kbd>Escape</kbd></td>
+                                <td>Cancel / Refund</td>
+                                <td>Cancels attack aiming or prep mode and refunds spent action points.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Combat Mechanics Deep-Dive -->
+            <div class="combat-mechanics-cards">
+                <div class="mechanic-detail-card">
+                    <h3>⏱️ The Active Contact Strike Timing Window</h3>
+                    <p>Unlike standard click-and-wait combat, melee strikes in the 3D game feature an active physical contact test:</p>
+                    <ol>
+                        <li><strong>Preparation Briefing</strong>: Pressing <strong>[1] Strike</strong> opens a calm preparation card detailing your weapon range and target Armor Class (AC). No sudden timers!</li>
+                        <li><strong>Weapon Animation</strong>: Pressing <strong>[Spacebar]</strong> initiates the real-time melee swing. Your hero lunges forward with physics velocity.</li>
+                        <li><strong>The Contact Window</strong>: As the blade reaches maximum extension (0.35s – 0.55s), the screen displays a vibrant gold contact indicator.</li>
+                        <li><strong>Contact Check</strong>: Pressing <strong>[Spacebar]</strong> inside the sweet-spot grants an <strong>Attack Roll of 1d20 + STR</strong> against target AC.</li>
+                        <li><strong>Outcome</strong>:
+                            <ul>
+                                <li><strong>Target AC Beaten</strong>: Direct hit dealing standard weapon damage (1d8 + 3).</li>
+                                <li><strong>Dead Center Timing</strong>: <strong>CRITICAL HIT!</strong> Deals double damage (2d8 + 3) with screen shake!</li>
+                                <li><strong>Early / Late Mistime</strong>: Attack glances off armor or misses.</li>
+                            </ul>
+                        </li>
+                    </ol>
+                </div>
+
+                <div class="mechanic-detail-card">
+                    <h3>🤡 Boss Dossier: Chuckles the Clown</h3>
+                    <div class="boss-stats-card">
+                        <div class="boss-header">
+                            <div class="boss-name">Chuckles the Clown (Vengeful Jester)</div>
+                            <div class="boss-type">Medium Fiend / Undead • Prismeer Feywild Arena</div>
+                        </div>
+                        <div class="boss-vitals">
+                            <span>❤️ <strong>HP:</strong> 35 / 35</span>
+                            <span>🛡️ <strong>AC:</strong> 13</span>
+                            <span>🏃 <strong>Speed:</strong> 30 ft (6 tiles)</span>
+                            <span>⚔️ <strong>Reach:</strong> 2.5 meters</span>
+                        </div>
+                        <div class="boss-abilities">
+                            <h4>Signature Actions:</h4>
+                            <ul>
+                                <li><strong>Hollow Laughter</strong>: Targeted psychological attack forcing a Wisdom saving throw. Causes disadvantage on your next strike.</li>
+                                <li><strong>Balloon Animal Mallet</strong>: Chaotic bludgeoning swing dealing 1d8 + 2 damage.</li>
+                                <li><strong>Poltergeist Haunt</strong>: Teleports up to 3 tiles when struck, laughing maniacally.</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ========================================== -->
         <!-- SECTION: LORE CODEX -->
-        <section id="section-codex" class="tab-panel active">
+        <!-- ========================================== -->
+        <section id="section-codex" class="tab-panel">
             <div class="codex-layout">
                 <!-- Sidebar: Campaigns & Categories -->
                 <aside class="codex-sidebar">
@@ -51,6 +462,7 @@
                         <div class="category-buttons">
                             <button class="cat-btn active" id="cat-btn-chars" onclick="switchCodexCategory('characters')">Characters</button>
                             <button class="cat-btn" id="cat-btn-locs" onclick="switchCodexCategory('locations')">Locations</button>
+                            <button class="cat-btn" id="cat-btn-rules" onclick="switchCodexCategory('rules')">D&D Rules/Compendium</button>
                         </div>
                     </div>
                 </aside>
@@ -78,7 +490,9 @@
             </div>
         </section>
 
+        <!-- ========================================== -->
         <!-- SECTION: ADVENTURE MODE -->
+        <!-- ========================================== -->
         <section id="section-adventure" class="tab-panel">
             <div class="adventure-setup" id="adventure-setup-screen">
                 <h2>Choose Your Quest</h2>
@@ -118,6 +532,37 @@
                         </div>
                     </div>
 
+                    <!-- Middle: Tactical Zone Map & Combat Grid -->
+                    <div class="gameplay-tactical-panel" id="adventure-tactical-panel">
+                        <!-- Monster Hunter Minimap -->
+                        <div class="tactical-minimap-card">
+                            <div class="minimap-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(251, 191, 36, 0.15); padding-bottom: 0.4rem; margin-bottom: 0.5rem;">
+                                <h4 style="margin: 0; border: none; padding: 0;">Zone Map (Tactical Radar)</h4>
+                                <button class="btn btn-secondary btn-small" id="btn-toggle-zoom" onclick="toggleMapZoom()" style="font-size: 0.7rem; padding: 4px 10px;">View World Map</button>
+                            </div>
+                            <div class="minimap-grid" id="minimap-zone-container">
+                                <!-- Populated dynamically by JS -->
+                            </div>
+                            <div id="minimap-details" class="minimap-details-text" style="font-size: 0.8rem; color: var(--color-text-muted); background: rgba(12, 8, 18, 0.3); padding: 0.6rem; border-radius: 4px; border: 1px solid rgba(255, 255, 255, 0.02); margin-top: 0.5rem; line-height: 1.4;">
+                                Zone traversal active.
+                            </div>
+                        </div>
+
+                        <!-- Battle Grid (D&D / Sword & Staff Grid Combat) -->
+                        <div class="tactical-battle-card" id="tactical-battle-card">
+                            <div class="battle-header">
+                                <h4>Grid Combat (Tactical D&D)</h4>
+                                <span class="battle-turn" id="battle-turn-indicator">Your Turn</span>
+                            </div>
+                            <div class="battle-grid-board" id="battle-grid-board">
+                                <!-- Generated by JS -->
+                            </div>
+                            <div class="battle-ability-selector" id="battle-ability-selector">
+                                <!-- Generated by JS -->
+                            </div>
+                        </div>
+                    </div>
+
                     <!-- Right: Character Status Sheet -->
                     <aside class="gameplay-status-panel">
                         <div class="status-card">
@@ -152,7 +597,9 @@
             </div>
         </section>
 
+        <!-- ========================================== -->
         <!-- SECTION: WORLD BUILDER (DATABASE EDITOR) -->
+        <!-- ========================================== -->
         <section id="section-editor" class="tab-panel">
             <div class="editor-layout">
                 <!-- Forms Panel -->
@@ -175,6 +622,7 @@
                             <button class="tab-edit-btn active" id="tab-edit-char" onclick="switchEditorForm('character')">Add Character</button>
                             <button class="tab-edit-btn" id="tab-edit-loc" onclick="switchEditorForm('location')">Add Location</button>
                             <button class="tab-edit-btn" id="tab-edit-camp" onclick="switchEditorForm('campaign')">Add Campaign</button>
+                            <button class="tab-edit-btn" id="tab-edit-quest" onclick="switchEditorForm('quest')">Add Quest</button>
                         </div>
 
                         <!-- Form: Character -->
@@ -270,22 +718,86 @@
 
                             <button type="submit" class="btn btn-primary">Create Campaign</button>
                         </form>
+
+                        <!-- Form: Quest -->
+                        <form id="form-add-quest" class="editor-form-content hidden" onsubmit="saveQuest(event)">
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label for="quest-id">Quest ID (No spaces, lowercase) *</label>
+                                    <input type="text" id="quest-id" required placeholder="e.g. dimwood-rescue">
+                                </div>
+                                <div class="form-group">
+                                    <label for="quest-campaign">Campaign *</label>
+                                    <select id="quest-campaign" required>
+                                        <!-- Populated dynamically -->
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label for="quest-title">Quest Title *</label>
+                                <input type="text" id="quest-title" required placeholder="e.g. The Dimwood Rescue">
+                            </div>
+                            <div class="form-group">
+                                <label for="quest-intro">Intro Narrative *</label>
+                                <textarea id="quest-intro" required placeholder="Tell the opening story that sets the scene for the heroes..."></textarea>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label for="quest-check-stat">D&D Skill Check Stat</label>
+                                    <select id="quest-check-stat">
+                                        <option value="STR">Strength (STR)</option>
+                                        <option value="DEX">Dexterity (DEX)</option>
+                                        <option value="CON">Constitution (CON)</option>
+                                        <option value="INT">Intelligence (INT)</option>
+                                        <option value="WIS">Wisdom (WIS)</option>
+                                        <option value="CHA">Charisma (CHA)</option>
+                                    </select>
+                                </div>
+                                <div class="form-group">
+                                    <label for="quest-check-dc">Check Difficulty Class (DC)</label>
+                                    <input type="number" id="quest-check-dc" value="12" min="1" max="30">
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label for="quest-check-pass">Narrative on Check Success</label>
+                                <textarea id="quest-check-pass" required placeholder="What happens when the player passes the skill check?"></textarea>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label for="quest-monster">Monster Guard Name *</label>
+                                    <input type="text" id="quest-monster" required placeholder="e.g. Shadow Wolf">
+                                </div>
+                                <div class="form-group">
+                                    <label for="quest-loot">Loot Chest Item *</label>
+                                    <input type="text" id="quest-loot" required placeholder="e.g. Cloak of Protection">
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label for="quest-victory">Victory Narrative *</label>
+                                <textarea id="quest-victory" required placeholder="What happens when the monster is defeated and they escape?"></textarea>
+                            </div>
+
+                            <button type="submit" class="btn btn-primary">Create DM Quest</button>
+                        </form>
                     </div>
                 </div>
 
-                <!-- Custom Entities Listing (to allow deletes/reviews) -->
+                <!-- Custom Entities Listing -->
                 <div class="editor-list-column">
                     <div class="editor-card">
                         <h3>Active Database Elements</h3>
                         <p class="editor-desc">Below are the current items in the world registry. Red items represent user-created content which can be deleted.</p>
                         <div class="database-list-viewer" id="db-elements-list">
                             <!-- Populated by JS -->
+                        </div>
                     </div>
                 </div>
             </div>
         </section>
 
+        <!-- ========================================== -->
         <!-- SECTION: CHRONICLES & TIMELINE -->
+        <!-- ========================================== -->
         <section id="section-timeline" class="tab-panel">
             <div class="timeline-header-card">
                 <h2>Chronicles of Avantris</h2>
@@ -307,7 +819,6 @@
             <p id="d20-check-desc">Try to break free from the rope coils...</p>
             
             <div class="dice-chamber">
-                <!-- D20 CSS structure -->
                 <div id="d20-die" class="d20-die">
                     <div class="d20-face" id="d20-result-display">20</div>
                 </div>
@@ -333,7 +844,7 @@
     </div>
 
     <footer class="app-footer">
-        <p>&copy; 2026. Made with love for the Legends of Avantris Community. This is a fan creation.</p>
+        <p>&copy; 2026. Made with love for the Legends of Avantris Community. Information Hub & Companion App.</p>
     </footer>
 
     <!-- App Logic -->
